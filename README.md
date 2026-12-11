@@ -27,5 +27,5 @@
 ## Архив выпусков
 
 <!-- ARCHIVE_LIST_START -->
-- **[2026-W50 — Конец синтетического хаоса: физический крафт, научный UI и агентный контроль](archive/2026-W50.md)** · [Telegraph](https://telegra.ph/Konec-sinteticheskogo-haosa-fizicheskij-kraft-nauchnyj-UI-i-agentnyj-kontrol-12-09) · 2026-12-09
+- **[2026-W50 — Конец эпохи одной обложки: динамический YouTube, анти-AI крафт и тактильный дизайн](archive/2026-W50.md)** · [Telegraph](https://telegra.ph/Konec-ehpohi-odnoj-oblozhki-dinamicheskij-YouTube-anti-AI-kraft-i-taktilnyj-dizajn-12-11) · 2026-12-11
 <!-- ARCHIVE_LIST_END -->
