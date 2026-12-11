@@ -1,0 +1,79 @@
+{
+  "rss": [
+    {
+      "name": "Abduzeedo",
+      "url": "https://abduzeedo.com/rss.xml"
+    },
+    {
+      "name": "Creative Bloq",
+      "url": "https://www.creativebloq.com/feeds/all"
+    },
+    {
+      "name": "It's Nice That",
+      "url": "https://feeds2.feedburner.com/itsnicethat/SlXC"
+    },
+    {
+      "name": "Creative Boom",
+      "url": "https://www.creativeboom.com/feed/"
+    },
+    {
+      "name": "Social Media Today",
+      "url": "https://www.socialmediatoday.com/feeds/news/"
+    },
+    {
+      "name": "Tubefilter",
+      "url": "https://www.tubefilter.com/feed/"
+    },
+    {
+      "name": "The Brand Identity",
+      "url": "https://the-brandidentity.com/feed/"
+    },
+    {
+      "name": "Awwwards Blog",
+      "url": "https://www.awwwards.com/blog/feed/"
+    },
+    {
+      "name": "Figma Blog",
+      "url": "https://www.figma.com/blog/feed/atom.xml"
+    },
+    {
+      "name": "Adobe Blog",
+      "url": "https://blog.adobe.com/en/publish/rss.xml"
+    },
+    {
+      "name": "BlenderNation",
+      "url": "https://www.blendernation.com/feed/"
+    },
+    {
+      "name": "Nielsen Norman Group",
+      "url": "https://www.nngroup.com/feed/rss/"
+    }
+  ],
+  "youtube": [
+    {
+      "handle": "@JayAlto"
+    },
+    {
+      "handle": "@1of10"
+    },
+    {
+      "handle": "@paddygalloway8780"
+    },
+    {
+      "handle": "@Texturelabs"
+    },
+    {
+      "handle": "@PiXimperfect"
+    },
+    {
+      "handle": "@BennyProductions"
+    }
+  ],
+  "reddit": [
+    "graphic_design",
+    "YouTubeThumbnails",
+    "PartneredYoutube",
+    "Photoshop",
+    "Design"
+  ]
+}

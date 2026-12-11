@@ -1,0 +1,1591 @@
+#!/usr/bin/env python3
+"""Design Trends Radar — Weekly Deep Research Bot for Graphic & Digital Designers.
+
+Pipeline:
+1. Collects recent items (last DAYS_BACK days) from RSS feeds, YouTube channels
+   (Atom RSS + transcripts), and Reddit (top weekly posts + top 5 comments).
+2. Runs a two-pass analysis with Gemini (`google-genai`):
+   - Pass 1: Synthesizes a structured research dossier with verified URLs & images.
+   - Pass 2: Writes a 10,000–16,000-character Sunday issue in Russian plus a
+     short title and Telegram teaser (<= 900 chars).
+3. Converts Markdown to Telegraph Node objects and publishes via api.telegra.ph
+   (auto-creating an account if TELEGRAPH_ACCESS_TOKEN is not set).
+4. Sends the teaser, source stats, and Telegraph Instant View link to Telegram.
+5. Archives the full issue to `archive/YYYY-WXX.md` and prepends a link to `README.md`.
+"""
+
+from __future__ import annotations
+
+import calendar
+import html
+import json
+import logging
+import os
+import re
+import sys
+import time
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any
+from urllib.parse import urljoin, urlparse
+
+import feedparser
+import requests
+import trafilatura
+from dotenv import load_dotenv
+from google import genai
+from google.genai import types
+from youtube_transcript_api import YouTubeTranscriptApi
+
+# ---------------------------------------------------------------------------
+# Paths & Constants
+# ---------------------------------------------------------------------------
+
+BASE_DIR = Path(__file__).resolve().parent
+SOURCES_PATH = BASE_DIR / "sources.json"
+ARCHIVE_DIR = BASE_DIR / "archive"
+README_PATH = BASE_DIR / "README.md"
+
+ARCHIVE_START_MARKER = "<!-- ARCHIVE_LIST_START -->"
+ARCHIVE_END_MARKER = "<!-- ARCHIVE_LIST_END -->"
+
+HTTP_TIMEOUT = 20
+ARTICLE_TIMEOUT = 15
+MAX_RSS_ITEMS_PER_FEED = 8
+MAX_YT_VIDEOS_PER_CHANNEL = 5
+MAX_REDDIT_POSTS_PER_SUB = 6
+MAX_REDDIT_COMMENTS = 5
+MAX_ARTICLE_CHARS = 3500
+MAX_TRANSCRIPT_CHARS = 5000
+MAX_REDDIT_TEXT_CHARS = 3000
+MAX_CORPUS_CHARS = 240_000
+
+BROWSER_HEADERS = {
+    "User-Agent": (
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+        "AppleWebKit/537.36 (KHTML, like Gecko) "
+        "Chrome/131.0.0.0 Safari/537.36"
+    ),
+    "Accept-Language": "en-US,en;q=0.9,ru;q=0.8",
+}
+
+REDDIT_HEADERS = {
+    "User-Agent": "DesignTrendsRadar/1.0 (weekly design research bot; +https://github.com/design-trends-radar)",
+    "Accept": "application/json",
+}
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s [%(levelname)s] %(message)s",
+    datefmt="%Y-%m-%d %H:%M:%S",
+)
+logger = logging.getLogger("design_trends_radar")
+
+
+# ---------------------------------------------------------------------------
+# Data Structures
+# ---------------------------------------------------------------------------
+
+@dataclass
+class ContentItem:
+    source_type: str  # "rss" | "youtube" | "reddit"
+    source_name: str
+    title: str
+    url: str
+    published_at: str
+    text: str
+    image_url: str | None = None
+    extra: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass
+class CollectionStats:
+    rss_total: int = 0
+    rss_ok: int = 0
+    youtube_total: int = 0
+    youtube_ok: int = 0
+    reddit_total: int = 0
+    reddit_ok: int = 0
+    items_count: int = 0
+
+    @property
+    def sources_ok(self) -> int:
+        return self.rss_ok + self.youtube_ok + self.reddit_ok
+
+    @property
+    def sources_total(self) -> int:
+        return self.rss_total + self.youtube_total + self.reddit_total
+
+
+# ---------------------------------------------------------------------------
+# Text & URL Utilities
+# ---------------------------------------------------------------------------
+
+def clean_whitespace(text: str) -> str:
+    return re.sub(r"\s+", " ", text or "").strip()
+
+
+def strip_html(raw_html: str) -> str:
+    if not raw_html:
+        return ""
+    no_scripts = re.sub(r"<(script|style)[^>]*>.*?</\1>", " ", raw_html, flags=re.I | re.S)
+    no_tags = re.sub(r"<[^>]+>", " ", no_scripts)
+    return clean_whitespace(html.unescape(no_tags))
+
+
+def truncate_text(text: str, max_chars: int) -> str:
+    text = text.strip()
+    if len(text) <= max_chars:
+        return text
+    cut = text[:max_chars].rsplit(" ", 1)[0]
+    return (cut if cut else text[:max_chars]) + "…"
+
+
+def is_valid_image_url(url: str | None) -> bool:
+    if not url or not isinstance(url, str):
+        return False
+    url = url.strip()
+    parsed = urlparse(url)
+    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        return False
+    lower_path = parsed.path.lower()
+    if lower_path.endswith((".svg", ".ico", ".gif")):
+        return False
+    blocked_fragments = ("pixel", "spacer", "1x1", "doubleclick", "gravatar.com/avatar")
+    if any(frag in url.lower() for frag in blocked_fragments):
+        return False
+    return True
+
+
+def normalize_url(url: str | None, base_url: str = "") -> str | None:
+    if not url:
+        return None
+    url = html.unescape(url.strip())
+    if base_url and not url.startswith(("http://", "https://")):
+        url = urljoin(base_url, url)
+    parsed = urlparse(url)
+    if parsed.scheme in ("http", "https") and parsed.netloc:
+        return url
+    return None
+
+
+def extract_meta_image(page_html: str, base_url: str) -> str | None:
+    if not page_html:
+        return None
+    patterns = [
+        r'<meta[^>]+property=["\']og:image(?::secure_url)?["\'][^>]+content=["\']([^"\']+)["\']',
+        r'<meta[^>]+content=["\']([^"\']+)["\'][^>]+property=["\']og:image(?::secure_url)?["\']',
+        r'<meta[^>]+name=["\']twitter:image(?::src)?["\'][^>]+content=["\']([^"\']+)["\']',
+        r'<meta[^>]+content=["\']([^"\']+)["\'][^>]+name=["\']twitter:image(?::src)?["\']',
+    ]
+    for pattern in patterns:
+        match = re.search(pattern, page_html, flags=re.I)
+        if match:
+            candidate = normalize_url(match.group(1), base_url)
+            if is_valid_image_url(candidate):
+                return candidate
+    return None
+
+
+def extract_rss_entry_image(entry: Any, base_url: str) -> str | None:
+    # 1. media_content
+    for media in entry.get("media_content", []) or []:
+        url = normalize_url(media.get("url"), base_url)
+        media_type = (media.get("type") or "").lower()
+        medium = (media.get("medium") or "").lower()
+        if url and (not media_type or media_type.startswith("image/") or medium == "image"):
+            if is_valid_image_url(url):
+                return url
+
+    # 2. media_thumbnail
+    for thumb in entry.get("media_thumbnail", []) or []:
+        url = normalize_url(thumb.get("url"), base_url)
+        if is_valid_image_url(url):
+            return url
+
+    # 3. enclosures / links
+    for enc in entry.get("enclosures", []) or []:
+        enc_type = (enc.get("type") or "").lower()
+        url = normalize_url(enc.get("href") or enc.get("url"), base_url)
+        if url and (enc_type.startswith("image/") or re.search(r"\.(jpe?g|png|webp)(\?|$)", url, re.I)):
+            if is_valid_image_url(url):
+                return url
+
+    # 4. <img src=...> in content or summary
+    html_blobs = []
+    for content_block in entry.get("content", []) or []:
+        if isinstance(content_block, dict) and content_block.get("value"):
+            html_blobs.append(content_block["value"])
+    if entry.get("summary"):
+        html_blobs.append(entry["summary"])
+
+    for blob in html_blobs:
+        for img_match in re.finditer(r'<img[^>]+src=["\']([^"\']+)["\']', blob, flags=re.I):
+            candidate = normalize_url(img_match.group(1), base_url)
+            if is_valid_image_url(candidate):
+                return candidate
+
+    return None
+
+
+def parse_feed_entry_datetime(entry: Any) -> datetime | None:
+    for key in ("published_parsed", "updated_parsed", "created_parsed"):
+        parsed_struct = entry.get(key)
+        if parsed_struct:
+            try:
+                ts = calendar.timegm(parsed_struct)
+                return datetime.fromtimestamp(ts, tz=timezone.utc)
+            except (TypeError, ValueError, OverflowError):
+                continue
+    return None
+
+
+# ---------------------------------------------------------------------------
+# Collectors: RSS, YouTube, Reddit
+# ---------------------------------------------------------------------------
+
+def collect_rss(
+    rss_sources: list[dict[str, str]],
+    cutoff_dt: datetime,
+    stats: CollectionStats,
+) -> list[ContentItem]:
+    items: list[ContentItem] = []
+    stats.rss_total = len(rss_sources)
+
+    for source in rss_sources:
+        name = source.get("name", "Unknown RSS")
+        feed_url = source.get("url", "")
+        if not feed_url:
+            continue
+
+        logger.info("Fetching RSS: %s (%s)", name, feed_url)
+        try:
+            resp = requests.get(feed_url, headers=BROWSER_HEADERS, timeout=HTTP_TIMEOUT)
+            resp.raise_for_status()
+            parsed = feedparser.parse(resp.content)
+        except Exception as exc:
+            logger.warning("RSS feed failed [%s]: %s", name, exc)
+            continue
+
+        if getattr(parsed, "bozo", False) and not parsed.entries:
+            logger.warning("RSS feed malformed [%s]: %s", name, getattr(parsed, "bozo_exception", "unknown"))
+            continue
+
+        stats.rss_ok += 1
+        collected_for_feed = 0
+
+        for entry in parsed.entries:
+            if collected_for_feed >= MAX_RSS_ITEMS_PER_FEED:
+                break
+
+            pub_dt = parse_feed_entry_datetime(entry)
+            if pub_dt is not None and pub_dt < cutoff_dt:
+                continue
+
+            link = normalize_url(entry.get("link"))
+            title = clean_whitespace(entry.get("title", "Без заголовка"))
+            if not link:
+                continue
+
+            image_url = extract_rss_entry_image(entry, link)
+            extracted_text = ""
+
+            # Fetch article HTML and extract full text via trafilatura
+            try:
+                art_resp = requests.get(link, headers=BROWSER_HEADERS, timeout=ARTICLE_TIMEOUT)
+                if art_resp.ok and art_resp.text:
+                    extracted = trafilatura.extract(
+                        art_resp.text,
+                        url=link,
+                        include_comments=False,
+                        include_tables=False,
+                        favor_precision=True,
+                    )
+                    if extracted and len(extracted.strip()) >= 180:
+                        extracted_text = clean_whitespace(extracted)
+                    if not image_url:
+                        image_url = extract_meta_image(art_resp.text, link)
+            except Exception as exc:
+                logger.warning("Article fetch/extract failed [%s] %s: %s", name, link, exc)
+
+            # Fallback to RSS content/summary
+            if not extracted_text:
+                raw_fallback = ""
+                if entry.get("content"):
+                    raw_fallback = " ".join(
+                        c.get("value", "") for c in entry.get("content", []) if isinstance(c, dict)
+                    )
+                if not raw_fallback:
+                    raw_fallback = entry.get("summary") or entry.get("description") or ""
+                extracted_text = strip_html(raw_fallback)
+
+            if not extracted_text:
+                continue
+
+            items.append(
+                ContentItem(
+                    source_type="rss",
+                    source_name=name,
+                    title=title,
+                    url=link,
+                    published_at=(pub_dt or datetime.now(timezone.utc)).strftime("%Y-%m-%d"),
+                    text=truncate_text(extracted_text, MAX_ARTICLE_CHARS),
+                    image_url=image_url,
+                )
+            )
+            collected_for_feed += 1
+
+        logger.info("RSS [%s]: collected %d recent items", name, collected_for_feed)
+
+    return items
+
+
+def resolve_youtube_channel_id(handle: str) -> str | None:
+    clean_handle = handle.strip()
+    if clean_handle.startswith("UC") and len(clean_handle) == 24:
+        return clean_handle
+    if not clean_handle.startswith("@"):
+        clean_handle = f"@{clean_handle}"
+
+    url = f"https://www.youtube.com/{clean_handle}"
+    headers = dict(BROWSER_HEADERS)
+    headers["Cookie"] = "SOCS=CAESEwgDEgk2ODE4Mzg2OTQaAmVuIAEaBgiA_LyaBg"
+
+    resp = requests.get(url, headers=headers, timeout=HTTP_TIMEOUT)
+    resp.raise_for_status()
+    page = resp.text
+
+    patterns = [
+        r'<link[^>]+rel="canonical"[^>]+href="https://www\.youtube\.com/channel/(UC[a-zA-Z0-9_-]{22})"',
+        r'"externalId":"(UC[a-zA-Z0-9_-]{22})"',
+        r'"channelId":"(UC[a-zA-Z0-9_-]{22})"',
+        r'https://www\.youtube\.com/channel/(UC[a-zA-Z0-9_-]{22})',
+    ]
+    for pattern in patterns:
+        match = re.search(pattern, page)
+        if match:
+            return match.group(1)
+    return None
+
+
+def fetch_youtube_transcript(video_id: str) -> str:
+    preferred_langs = ["en", "en-US", "en-GB", "ru"]
+
+    # youtube-transcript-api >= 1.0.0
+    try:
+        api = YouTubeTranscriptApi()
+        if hasattr(api, "fetch"):
+            try:
+                fetched = api.fetch(video_id, languages=preferred_langs)
+                snippets = fetched.to_raw_data() if hasattr(fetched, "to_raw_data") else fetched
+            except Exception:
+                transcript_list = api.list(video_id)
+                transcript = next(iter(transcript_list), None)
+                if transcript is None:
+                    return ""
+                fetched = transcript.fetch()
+                snippets = fetched.to_raw_data() if hasattr(fetched, "to_raw_data") else fetched
+
+            parts: list[str] = []
+            for snippet in snippets:
+                text = snippet.get("text", "") if isinstance(snippet, dict) else getattr(snippet, "text", "")
+                if text:
+                    parts.append(text.strip())
+            return clean_whitespace(" ".join(parts))
+    except TypeError:
+        pass
+    except Exception as exc:
+        logger.debug("Transcript v1 fetch failed for %s: %s", video_id, exc)
+        return ""
+
+    # Legacy youtube-transcript-api < 1.0.0 fallback
+    if hasattr(YouTubeTranscriptApi, "get_transcript"):
+        try:
+            snippets = YouTubeTranscriptApi.get_transcript(video_id, languages=preferred_langs)
+            return clean_whitespace(" ".join(s.get("text", "").strip() for s in snippets if s.get("text")))
+        except Exception:
+            try:
+                transcript_list = YouTubeTranscriptApi.list_transcripts(video_id)
+                transcript = next(iter(transcript_list), None)
+                if transcript is not None:
+                    snippets = transcript.fetch()
+                    return clean_whitespace(" ".join(s.get("text", "").strip() for s in snippets if s.get("text")))
+            except Exception as exc:
+                logger.debug("Transcript legacy fetch failed for %s: %s", video_id, exc)
+
+    return ""
+
+
+def collect_youtube(
+    yt_sources: list[Any],
+    cutoff_dt: datetime,
+    stats: CollectionStats,
+) -> list[ContentItem]:
+    items: list[ContentItem] = []
+    stats.youtube_total = len(yt_sources)
+
+    for entry_cfg in yt_sources:
+        if isinstance(entry_cfg, str):
+            handle = entry_cfg
+            channel_id = None
+        else:
+            handle = entry_cfg.get("handle", "")
+            channel_id = entry_cfg.get("channel_id")
+
+        if not handle and not channel_id:
+            continue
+
+        label = handle or str(channel_id)
+        logger.info("Fetching YouTube channel: %s", label)
+
+        try:
+            if not channel_id:
+                channel_id = resolve_youtube_channel_id(handle)
+            if not channel_id:
+                logger.warning("Could not resolve YouTube channel_id for %s", label)
+                continue
+
+            atom_url = f"https://www.youtube.com/feeds/videos.xml?channel_id={channel_id}"
+            resp = requests.get(atom_url, headers=BROWSER_HEADERS, timeout=HTTP_TIMEOUT)
+            resp.raise_for_status()
+            parsed = feedparser.parse(resp.content)
+        except Exception as exc:
+            logger.warning("YouTube channel failed [%s]: %s", label, exc)
+            continue
+
+        stats.youtube_ok += 1
+        collected_for_channel = 0
+
+        for entry in parsed.entries:
+            if collected_for_channel >= MAX_YT_VIDEOS_PER_CHANNEL:
+                break
+
+            pub_dt = parse_feed_entry_datetime(entry)
+            if pub_dt is not None and pub_dt < cutoff_dt:
+                continue
+
+            video_id = entry.get("yt_videoid")
+            link = normalize_url(entry.get("link"))
+            if not video_id and link:
+                vid_match = re.search(r"(?:v=|/shorts/|youtu\.be/)([a-zA-Z0-9_-]{11})", link)
+                if vid_match:
+                    video_id = vid_match.group(1)
+            if not video_id:
+                continue
+            if not link:
+                link = f"https://www.youtube.com/watch?v={video_id}"
+
+            title = clean_whitespace(entry.get("title", "Без названия"))
+            thumbnail_url = extract_rss_entry_image(entry, link) or f"https://i.ytimg.com/vi/{video_id}/hqdefault.jpg"
+            description = strip_html(entry.get("summary") or "")
+
+            transcript = ""
+            try:
+                transcript = fetch_youtube_transcript(video_id)
+            except Exception as exc:
+                logger.warning("YouTube transcript failed [%s / %s]: %s", label, video_id, exc)
+
+            if transcript:
+                combined_text = f"Субтитры видео: {truncate_text(transcript, MAX_TRANSCRIPT_CHARS)}"
+                if description:
+                    combined_text += f"\nОписание: {truncate_text(description, 600)}"
+            elif description:
+                combined_text = f"Описание видео (субтитры недоступны): {truncate_text(description, 2000)}"
+            else:
+                combined_text = f"Видео на канале {label}: {title}"
+
+            items.append(
+                ContentItem(
+                    source_type="youtube",
+                    source_name=f"YouTube {label}",
+                    title=title,
+                    url=link,
+                    published_at=(pub_dt or datetime.now(timezone.utc)).strftime("%Y-%m-%d"),
+                    text=combined_text,
+                    image_url=thumbnail_url if is_valid_image_url(thumbnail_url) else None,
+                )
+            )
+            collected_for_channel += 1
+
+        logger.info("YouTube [%s]: collected %d recent videos", label, collected_for_channel)
+
+    return items
+
+
+def extract_reddit_image(post: dict[str, Any]) -> str | None:
+    direct_url = post.get("url_overridden_by_dest") or post.get("url")
+    if direct_url and re.search(r"\.(jpe?g|png|webp)(\?|$)", direct_url, re.I):
+        candidate = normalize_url(direct_url)
+        if is_valid_image_url(candidate):
+            return candidate
+
+    preview = post.get("preview") or {}
+    images = preview.get("images") or []
+    if images:
+        source_url = (images[0].get("source") or {}).get("url")
+        candidate = normalize_url(source_url)
+        if is_valid_image_url(candidate):
+            return candidate
+
+    media_meta = post.get("media_metadata") or {}
+    for meta in media_meta.values():
+        if isinstance(meta, dict):
+            s = meta.get("s") or {}
+            candidate = normalize_url(s.get("u"))
+            if is_valid_image_url(candidate):
+                return candidate
+
+    return None
+
+
+def fetch_reddit_top_comments(subreddit: str, post_id: str, limit: int = MAX_REDDIT_COMMENTS) -> list[str]:
+    comments_url = f"https://www.reddit.com/r/{subreddit}/comments/{post_id}.json"
+    params = {"sort": "top", "limit": limit + 5, "depth": 1}
+    resp = requests.get(comments_url, headers=REDDIT_HEADERS, params=params, timeout=HTTP_TIMEOUT)
+    resp.raise_for_status()
+    payload = resp.json()
+
+    if not isinstance(payload, list) or len(payload) < 2:
+        return []
+
+    children = payload[1].get("data", {}).get("children", [])
+    comments: list[str] = []
+    for child in children:
+        if child.get("kind") != "t1":
+            continue
+        data = child.get("data", {})
+        author = (data.get("author") or "").lower()
+        body = clean_whitespace(data.get("body") or "")
+        if not body or author in ("automoderator", "[deleted]") or body in ("[deleted]", "[removed]"):
+            continue
+        score = data.get("score", 0)
+        comments.append(f"[+{score}] {truncate_text(body, 450)}")
+        if len(comments) >= limit:
+            break
+    return comments
+
+
+def collect_reddit(
+    subreddits: list[str],
+    cutoff_dt: datetime,
+    stats: CollectionStats,
+) -> list[ContentItem]:
+    items: list[ContentItem] = []
+    stats.reddit_total = len(subreddits)
+    cutoff_ts = cutoff_dt.timestamp()
+
+    for sub in subreddits:
+        subreddit = sub.strip().lstrip("r/")
+        if not subreddit:
+            continue
+
+        logger.info("Fetching Reddit: r/%s", subreddit)
+        url = f"https://www.reddit.com/r/{subreddit}/top.json"
+        payload = None
+        try:
+            resp = requests.get(
+                url,
+                headers=REDDIT_HEADERS,
+                params={"t": "week", "limit": 12},
+                timeout=HTTP_TIMEOUT,
+            )
+            resp.raise_for_status()
+            payload = resp.json()
+        except Exception as exc:
+            logger.warning("Reddit JSON fetch failed [r/%s]: %s — trying RSS fallback", subreddit, exc)
+
+        if payload is None:
+            # Polite RSS fallback when unauthenticated .json is restricted
+            try:
+                time.sleep(1.5)
+                rss_url = f"https://www.reddit.com/r/{subreddit}/top.rss"
+                rss_resp = requests.get(
+                    rss_url,
+                    headers=REDDIT_HEADERS,
+                    params={"t": "week"},
+                    timeout=HTTP_TIMEOUT,
+                )
+                rss_resp.raise_for_status()
+                parsed_rss = feedparser.parse(rss_resp.content)
+                if parsed_rss.entries:
+                    stats.reddit_ok += 1
+                    collected_for_sub = 0
+                    for entry in parsed_rss.entries:
+                        if collected_for_sub >= MAX_REDDIT_POSTS_PER_SUB:
+                            break
+                        pub_dt = parse_feed_entry_datetime(entry)
+                        if pub_dt is not None and pub_dt < cutoff_dt:
+                            continue
+                        link = normalize_url(entry.get("link"))
+                        if not link:
+                            continue
+                        title = clean_whitespace(entry.get("title", "Без заголовка"))
+                        raw_body = ""
+                        if entry.get("content"):
+                            raw_body = " ".join(c.get("value", "") for c in entry.get("content", []) if isinstance(c, dict))
+                        if not raw_body:
+                            raw_body = entry.get("summary") or ""
+                        body_text = strip_html(raw_body)
+                        image_url = extract_rss_entry_image(entry, link)
+                        items.append(
+                            ContentItem(
+                                source_type="reddit",
+                                source_name=f"r/{subreddit}",
+                                title=title,
+                                url=link,
+                                published_at=(pub_dt or datetime.now(timezone.utc)).strftime("%Y-%m-%d"),
+                                text=truncate_text(body_text or title, MAX_REDDIT_TEXT_CHARS),
+                                image_url=image_url,
+                            )
+                        )
+                        collected_for_sub += 1
+                    logger.info("Reddit RSS fallback [r/%s]: collected %d posts", subreddit, collected_for_sub)
+            except Exception as rss_exc:
+                logger.warning("Reddit RSS fallback also failed [r/%s]: %s", subreddit, rss_exc)
+            continue
+
+        stats.reddit_ok += 1
+        children = payload.get("data", {}).get("children", [])
+        collected_for_sub = 0
+
+        for child in children:
+            if collected_for_sub >= MAX_REDDIT_POSTS_PER_SUB:
+                break
+
+            post = child.get("data", {})
+            if post.get("stickied"):
+                continue
+
+            created_utc = post.get("created_utc", 0)
+            if created_utc and created_utc < cutoff_ts:
+                continue
+
+            post_id = post.get("id")
+            permalink = post.get("permalink")
+            if not post_id or not permalink:
+                continue
+
+            post_url = f"https://www.reddit.com{permalink}"
+            title = clean_whitespace(post.get("title", "Без заголовка"))
+            selftext = clean_whitespace(post.get("selftext", ""))
+            score = post.get("score", 0)
+            num_comments = post.get("num_comments", 0)
+            image_url = extract_reddit_image(post)
+
+            top_comments: list[str] = []
+            try:
+                time.sleep(0.5)  # Polite pacing for Reddit JSON endpoints
+                top_comments = fetch_reddit_top_comments(subreddit, post_id, MAX_REDDIT_COMMENTS)
+            except Exception as exc:
+                logger.warning("Reddit comments failed [r/%s / %s]: %s", subreddit, post_id, exc)
+
+            parts = [f"Рейтинг поста: {score} апвоутов, {num_comments} комментариев."]
+            if selftext:
+                parts.append(f"Текст поста: {truncate_text(selftext, 1200)}")
+            if top_comments:
+                parts.append("Топ-5 комментариев сообщества:\n- " + "\n- ".join(top_comments))
+
+            pub_date = (
+                datetime.fromtimestamp(created_utc, tz=timezone.utc).strftime("%Y-%m-%d")
+                if created_utc
+                else datetime.now(timezone.utc).strftime("%Y-%m-%d")
+            )
+
+            items.append(
+                ContentItem(
+                    source_type="reddit",
+                    source_name=f"r/{subreddit}",
+                    title=title,
+                    url=post_url,
+                    published_at=pub_date,
+                    text=truncate_text("\n".join(parts), MAX_REDDIT_TEXT_CHARS),
+                    image_url=image_url,
+                    extra={"score": score, "num_comments": num_comments},
+                )
+            )
+            collected_for_sub += 1
+
+        logger.info("Reddit [r/%s]: collected %d top posts", subreddit, collected_for_sub)
+        time.sleep(0.5)
+
+    return items
+
+
+# ---------------------------------------------------------------------------
+# Gemini Two-Pass Deep Research (google-genai)
+# ---------------------------------------------------------------------------
+
+def build_corpus_prompt(items: list[ContentItem]) -> tuple[str, set[str], set[str]]:
+    blocks: list[str] = []
+    valid_urls: set[str] = set()
+    valid_image_urls: set[str] = set()
+    total_chars = 0
+
+    for idx, item in enumerate(items, start=1):
+        valid_urls.add(item.url)
+        if item.image_url:
+            valid_image_urls.add(item.image_url)
+
+        block = (
+            f"=== ITEM #{idx} ===\n"
+            f"Type: {item.source_type}\n"
+            f"Source: {item.source_name}\n"
+            f"Date: {item.published_at}\n"
+            f"Title: {item.title}\n"
+            f"URL: {item.url}\n"
+            f"Image URL: {item.image_url or 'NONE'}\n"
+            f"Content:\n{item.text}\n"
+        )
+        if total_chars + len(block) > MAX_CORPUS_CHARS:
+            logger.warning("Corpus reached %d char budget; truncating remaining items.", MAX_CORPUS_CHARS)
+            break
+        blocks.append(block)
+        total_chars += len(block)
+
+    return "\n".join(blocks), valid_urls, valid_image_urls
+
+
+def parse_json_response(raw_text: str) -> dict[str, Any]:
+    text = (raw_text or "").strip()
+    if text.startswith("```"):
+        text = re.sub(r"^```(?:json)?\s*", "", text)
+        text = re.sub(r"\s*```$", "", text)
+    return json.loads(text)
+
+
+def generate_with_retry(
+    client: genai.Client,
+    model: str,
+    contents: str,
+    config: types.GenerateContentConfig,
+    max_attempts: int = 5,
+) -> Any:
+    """Call Gemini generate_content with exponential backoff on transient 503/429/5xx errors."""
+    delays = [5, 15, 30, 60]
+    last_exc: Exception | None = None
+    for attempt in range(1, max_attempts + 1):
+        try:
+            return client.models.generate_content(
+                model=model,
+                contents=contents,
+                config=config,
+            )
+        except Exception as exc:
+            last_exc = exc
+            err_str = str(exc)
+            is_transient = any(
+                marker in err_str
+                for marker in ("503", "UNAVAILABLE", "429", "RESOURCE_EXHAUSTED", "500", "504", "DEADLINE_EXCEEDED")
+            )
+            if not is_transient or attempt >= max_attempts:
+                raise
+            wait_sec = delays[min(attempt - 1, len(delays) - 1)]
+            logger.warning(
+                "Gemini transient error on attempt %d/%d (%s). Retrying in %ds...",
+                attempt,
+                max_attempts,
+                err_str[:180],
+                wait_sec,
+            )
+            time.sleep(wait_sec)
+    raise last_exc  # pragma: no cover
+
+
+def run_pass1_dossier(
+    client: genai.Client,
+    model: str,
+    corpus_text: str,
+    valid_urls: set[str],
+    valid_image_urls: set[str],
+    week_label: str,
+    days_back: int,
+) -> dict[str, Any]:
+    logger.info("Running Gemini Pass 1 (research dossier synthesis) with model %s...", model)
+
+    prompt = f"""Ты — ведущий дизайн-исследователь и арт-директор с экспертизой в графическом и digital-дизайне:
+YouTube-превью (высокий CTR), обложки, рекламные баннеры, визуал для соцсетей, тренды/антитренды, обновления Photoshop, Figma, 3D (Blender) и ИИ-инструментов.
+
+Ниже собранный массив материалов за последние {days_back} дней (неделя {week_label}) из RSS-медиа, YouTube-каналов (субтитры) и Reddit (посты + топ-5 комментариев).
+
+ЗАДАЧА (ПРОХОД 1 — ДОСЬЕ):
+Проанализируй ВЕСЬ массив и верни строго валидный JSON по заданной схеме:
+1. `main_shift` — главный визуальный или индустриальный сдвиг недели (тезис + подробное обоснование из данных).
+2. `visual_trends` — 3–5 повторяющихся визуальных трендов недели (название, суть, механика почему работает, практическое применение в превью/баннерах/обложках, подтверждающие URL строго из массива).
+3. `anti_trends` — 2–4 антитренда и точки усталости аудитории (название, почему вызывает слепоту/негатив, чем заменить, подтверждающие URL строго из массива).
+4. `tool_and_platform_updates` — практические обновления Photoshop / Figma / 3D / ИИ / соцсетей и YouTube-платформы (инструмент, что вышло/изменилось, как влияет на пайплайн дизайнера, URL).
+5. `linkedin_cases` — 1–2 сильных кейса или дискуссии недели для экспертного контекста на LinkedIn (название кейса, суть, угол для комментария/поста, URL).
+6. `top_links` — 6–10 лучших ссылок строго из поля `URL:` исходных данных (title, url, why_important).
+7. `verified_images` — до 4 проверенных Image URL СТРОГО из поля `Image URL:` исходных данных (не придумывай и не меняй ни одного символа в URL; выбирай самые показательные для иллюстрации трендов/кейсов).
+
+КРИТИЧЕСКИЕ ПРАВИЛА:
+- Никаких выдуманных ссылок, кейсов или Image URL — используй ТОЛЬКО то, что есть в исходном массиве.
+- Пиши на русском языке, конкретно, с опорой на реальные цитаты, споры на Reddit, советы с YouTube и новости индустрии.
+
+ИСХОДНЫЙ МАССИВ ДАННЫХ:
+{corpus_text}
+"""
+
+    dossier_schema = types.Schema(
+        type=types.Type.OBJECT,
+        required=[
+            "main_shift",
+            "visual_trends",
+            "anti_trends",
+            "tool_and_platform_updates",
+            "linkedin_cases",
+            "top_links",
+            "verified_images",
+        ],
+        properties={
+            "main_shift": types.Schema(
+                type=types.Type.OBJECT,
+                required=["headline", "analysis", "supporting_urls"],
+                properties={
+                    "headline": types.Schema(type=types.Type.STRING),
+                    "analysis": types.Schema(type=types.Type.STRING),
+                    "supporting_urls": types.Schema(type=types.Type.ARRAY, items=types.Schema(type=types.Type.STRING)),
+                },
+            ),
+            "visual_trends": types.Schema(
+                type=types.Type.ARRAY,
+                items=types.Schema(
+                    type=types.Type.OBJECT,
+                    required=["name", "summary", "mechanics", "application", "evidence_urls"],
+                    properties={
+                        "name": types.Schema(type=types.Type.STRING),
+                        "summary": types.Schema(type=types.Type.STRING),
+                        "mechanics": types.Schema(type=types.Type.STRING),
+                        "application": types.Schema(type=types.Type.STRING),
+                        "evidence_urls": types.Schema(type=types.Type.ARRAY, items=types.Schema(type=types.Type.STRING)),
+                    },
+                ),
+            ),
+            "anti_trends": types.Schema(
+                type=types.Type.ARRAY,
+                items=types.Schema(
+                    type=types.Type.OBJECT,
+                    required=["name", "audience_fatigue", "alternative", "evidence_urls"],
+                    properties={
+                        "name": types.Schema(type=types.Type.STRING),
+                        "audience_fatigue": types.Schema(type=types.Type.STRING),
+                        "alternative": types.Schema(type=types.Type.STRING),
+                        "evidence_urls": types.Schema(type=types.Type.ARRAY, items=types.Schema(type=types.Type.STRING)),
+                    },
+                ),
+            ),
+            "tool_and_platform_updates": types.Schema(
+                type=types.Type.ARRAY,
+                items=types.Schema(
+                    type=types.Type.OBJECT,
+                    required=["tool", "update", "workflow_impact", "url"],
+                    properties={
+                        "tool": types.Schema(type=types.Type.STRING),
+                        "update": types.Schema(type=types.Type.STRING),
+                        "workflow_impact": types.Schema(type=types.Type.STRING),
+                        "url": types.Schema(type=types.Type.STRING),
+                    },
+                ),
+            ),
+            "linkedin_cases": types.Schema(
+                type=types.Type.ARRAY,
+                items=types.Schema(
+                    type=types.Type.OBJECT,
+                    required=["title", "context", "linkedin_angle", "url"],
+                    properties={
+                        "title": types.Schema(type=types.Type.STRING),
+                        "context": types.Schema(type=types.Type.STRING),
+                        "linkedin_angle": types.Schema(type=types.Type.STRING),
+                        "url": types.Schema(type=types.Type.STRING),
+                    },
+                ),
+            ),
+            "top_links": types.Schema(
+                type=types.Type.ARRAY,
+                items=types.Schema(
+                    type=types.Type.OBJECT,
+                    required=["title", "url", "why_important"],
+                    properties={
+                        "title": types.Schema(type=types.Type.STRING),
+                        "url": types.Schema(type=types.Type.STRING),
+                        "why_important": types.Schema(type=types.Type.STRING),
+                    },
+                ),
+            ),
+            "verified_images": types.Schema(
+                type=types.Type.ARRAY,
+                items=types.Schema(
+                    type=types.Type.OBJECT,
+                    required=["image_url", "caption", "source_url"],
+                    properties={
+                        "image_url": types.Schema(type=types.Type.STRING),
+                        "caption": types.Schema(type=types.Type.STRING),
+                        "source_url": types.Schema(type=types.Type.STRING),
+                    },
+                ),
+            ),
+        },
+    )
+
+    response = generate_with_retry(
+        client=client,
+        model=model,
+        contents=prompt,
+        config=types.GenerateContentConfig(
+            response_mime_type="application/json",
+            response_schema=dossier_schema,
+            temperature=0.3,
+            max_output_tokens=12000,
+        ),
+    )
+
+    dossier = parse_json_response(response.text)
+
+    # Strictly filter verified_images to only URLs present in collected data (up to 4)
+    clean_images: list[dict[str, str]] = []
+    seen_img: set[str] = set()
+    for img in dossier.get("verified_images", []):
+        img_url = (img.get("image_url") or "").strip()
+        if img_url in valid_image_urls and img_url not in seen_img:
+            seen_img.add(img_url)
+            clean_images.append(
+                {
+                    "image_url": img_url,
+                    "caption": clean_whitespace(img.get("caption", "")),
+                    "source_url": (img.get("source_url") or "").strip(),
+                }
+            )
+        if len(clean_images) >= 4:
+            break
+    dossier["verified_images"] = clean_images
+
+    # Filter top_links to verified URLs when possible
+    filtered_links = [
+        link for link in dossier.get("top_links", [])
+        if (link.get("url") or "").strip() in valid_urls
+    ]
+    if filtered_links:
+        dossier["top_links"] = filtered_links[:10]
+
+    logger.info(
+        "Pass 1 complete: %d trends, %d anti-trends, %d updates, %d verified images",
+        len(dossier.get("visual_trends", [])),
+        len(dossier.get("anti_trends", [])),
+        len(dossier.get("tool_and_platform_updates", [])),
+        len(dossier.get("verified_images", [])),
+    )
+    return dossier
+
+
+def sanitize_article_images(article_md: str, valid_image_urls: set[str]) -> str:
+    """Remove any Markdown image whose URL was not present in collected source data."""
+    def _replace(match: re.Match[str]) -> str:
+        img_url = match.group(2).strip()
+        if img_url in valid_image_urls:
+            return match.group(0)
+        logger.warning("Stripped unverified image URL from generated article: %s", img_url)
+        return ""
+
+    return re.sub(r"!\[([^\]]*)\]\((https?://[^)\s]+)\)", _replace, article_md)
+
+
+def trim_teaser(teaser: str, max_len: int = 900) -> str:
+    text = teaser.strip()
+    if len(text) <= max_len:
+        return text
+    cut = text[: max_len - 1]
+    last_break = max(cut.rfind("\n"), cut.rfind(". "), cut.rfind("! "), cut.rfind("? "))
+    if last_break > max_len * 0.6:
+        return cut[: last_break + 1].strip()
+    return cut.rsplit(" ", 1)[0].strip() + "…"
+
+
+def run_pass2_article(
+    client: genai.Client,
+    model: str,
+    dossier: dict[str, Any],
+    valid_image_urls: set[str],
+    week_label: str,
+    stats: CollectionStats,
+) -> dict[str, str]:
+    logger.info("Running Gemini Pass 2 (longform Russian issue generation) with model %s...", model)
+
+    dossier_json = json.dumps(dossier, ensure_ascii=False, indent=2)
+
+    prompt = f"""Ты — главный редактор и арт-директор рассылки «Design Trends Radar» для практикующего графического и digital-дизайнера (фокус: YouTube-превью, обложки, баннеры, креативы для соцсетей, тренды/антитренды, Photoshop, Figma, 3D, ИИ).
+
+На основе проверенного исследовательского досье за неделю {week_label} (обработано источников: {stats.sources_ok}, материалов: {stats.items_count}) напиши глубокий воскресный выпуск на русском языке.
+
+ТРЕБОВАНИЯ К ФОРМАТУ И ОБЪЁМУ:
+Верни строго валидный JSON с тремя полями:
+1. `title` — короткий сильный заголовок выпуска (до 85 символов, без кавычек-ёлочек по краям и без лишних эмодзи).
+2. `telegram_teaser` — концентрированный тизер для Telegram (СТРОГО до 850–900 символов!): 3–4 главных инсайта недели в формате коротких буллитов с пользой, чтобы захотелось сразу открыть полную статью. Без HTML-тегов и без ссылок (ссылку добавит скрипт).
+3. `article_markdown` — полная глубокая статья на русском языке объёмом **10 000–16 000 знаков** (15–20 минут вдумчивого чтения).
+
+ТРЕБОВАНИЯ К СОДЕРЖАНИЮ `article_markdown`:
+- Глубокий разбор механики, а не поверхностный пересказ новостей: в каждом блоке отвечай на вопросы **«почему это работает на уровне внимания/психологии/композиции»** и **«как конкретно применить это завтра в YouTube-превью, обложках, баннерах и соцсетях»** (контраст, иерархия, типографика, свет, ритм, тест в малом масштабе, CTR-логика).
+- Структура статьи с заголовками `###` (и подзаголовками `####` при необходимости):
+  1. `### Главный сдвиг недели` — сильный редакционный разбор центральной темы недели.
+  2. `### Визуальные тренды: что реально цепляет внимание` — детальный разбор каждого из 3–5 трендов из досье + конкретные приёмы и чек-лист применения.
+  3. `### Антитренды и усталость аудитории` — разбор 2–4 антитрендов: почему аудитория пролистывает это и чем заменить.
+  4. `### Инструменты, софт и платформы: что обновить в пайплайне` — практические обновления Photoshop, Figma, 3D/Blender, ИИ и соцсетей.
+  5. `### Кейсы для контекста и обсуждения на LinkedIn` — 1–2 разбора с готовыми тезисами, как подать это в профессиональном диалоге.
+  6. `### Что применить уже на этой неделе` — короткий прикладной спринт-чек-лист для дизайнера.
+  7. `### Лучшие материалы недели` — 6–10 живых ссылок в формате `- [Название](URL) — почему стоит открыть`.
+- Обязательно используй:
+  - Заголовки `###` и `####` (не используй `#` или `##`, чтобы идеально рендерилось в Telegraph Instant View).
+  - Редакционные цитаты и инсайты в формате `> цитата или ключевой вывод`.
+  - Живые ссылки `[текст](https://...)` строго из досье.
+  - Картинки из поля `verified_images` досье на отдельных строках в формате `![Короткая осмысленная подпись](IMAGE_URL)` — распредели их органично по тексту статьи. НЕ выдумывай другие Image URL!
+  - Списки (`- `), жирные акценты (`**...**`), разделители (`---`).
+- Тон: умный, ясный, практический, без воды, канцелярита и ИИ-клише («в современном быстро меняющемся мире» и т.п.).
+
+ИССЛЕДОВАТЕЛЬСКОЕ ДОСЬЕ (ПРОХОД 1):
+{dossier_json}
+"""
+
+    article_schema = types.Schema(
+        type=types.Type.OBJECT,
+        required=["title", "telegram_teaser", "article_markdown"],
+        properties={
+            "title": types.Schema(type=types.Type.STRING),
+            "telegram_teaser": types.Schema(type=types.Type.STRING),
+            "article_markdown": types.Schema(type=types.Type.STRING),
+        },
+    )
+
+    response = generate_with_retry(
+        client=client,
+        model=model,
+        contents=prompt,
+        config=types.GenerateContentConfig(
+            response_mime_type="application/json",
+            response_schema=article_schema,
+            temperature=0.6,
+            max_output_tokens=24576,
+        ),
+    )
+
+    result = parse_json_response(response.text)
+    title = clean_whitespace(result.get("title", f"Design Trends Radar — {week_label}"))
+    teaser = trim_teaser(result.get("telegram_teaser", ""), max_len=900)
+    article_md = sanitize_article_images(result.get("article_markdown", "").strip(), valid_image_urls)
+
+    logger.info(
+        "Pass 2 complete: title='%s', teaser=%d chars, article=%d chars",
+        title,
+        len(teaser),
+        len(article_md),
+    )
+    return {
+        "title": title,
+        "telegram_teaser": teaser,
+        "article_markdown": article_md,
+    }
+
+
+# ---------------------------------------------------------------------------
+# Markdown -> Telegraph Nodes Converter & Telegraph API
+# ---------------------------------------------------------------------------
+
+INLINE_TOKEN_RE = re.compile(
+    r"(\[[^\]]+\]\(https?://[^)\s]+\)"  # [text](url)
+    r"|`[^`\n]+`"                         # `code`
+    r"|\*\*[^*\n]+?\*\*"                  # **strong**
+    r"|__[^_\n]+?__"                      # __strong__
+    r"|\*[^*\n]+?\*"                      # *em*
+    r"|_[^_\n]+?_)"                       # _em_
+)
+
+
+def parse_inline_markdown(text: str) -> list[Any]:
+    """Convert inline Markdown into Telegraph Node children."""
+    nodes: list[Any] = []
+    pos = 0
+
+    for match in INLINE_TOKEN_RE.finditer(text):
+        start, end = match.span()
+        if start > pos:
+            nodes.append(text[pos:start])
+
+        token = match.group(0)
+        if token.startswith("["):
+            link_match = re.match(r"^\[([^\]]+)\]\((https?://[^)\s]+)\)$", token)
+            if link_match:
+                label, href = link_match.group(1), link_match.group(2)
+                children = parse_inline_markdown(label)
+                nodes.append({"tag": "a", "attrs": {"href": href}, "children": children or [label]})
+            else:
+                nodes.append(token)
+        elif token.startswith("`") and token.endswith("`"):
+            inner = token[1:-1]
+            if inner:
+                nodes.append({"tag": "code", "children": [inner]})
+        elif (token.startswith("**") and token.endswith("**")) or (
+            token.startswith("__") and token.endswith("__")
+        ):
+            inner = token[2:-2]
+            children = parse_inline_markdown(inner)
+            nodes.append({"tag": "strong", "children": children or [inner]})
+        elif (token.startswith("*") and token.endswith("*")) or (
+            token.startswith("_") and token.endswith("_")
+        ):
+            inner = token[1:-1]
+            children = parse_inline_markdown(inner)
+            nodes.append({"tag": "em", "children": children or [inner]})
+        else:
+            nodes.append(token)
+
+        pos = end
+
+    if pos < len(text):
+        nodes.append(text[pos:])
+
+    return [n for n in nodes if n != ""]
+
+
+def markdown_to_telegraph_nodes(md_text: str) -> list[dict[str, Any]]:
+    """Convert Markdown into valid Telegraph Node objects for Instant View."""
+    nodes: list[dict[str, Any]] = []
+    lines = md_text.replace("\r\n", "\n").split("\n")
+    i = 0
+    total_lines = len(lines)
+
+    while i < total_lines:
+        raw_line = lines[i]
+        stripped = raw_line.strip()
+
+        # Blank line
+        if not stripped:
+            i += 1
+            continue
+
+        # Fenced code block
+        if stripped.startswith("```"):
+            code_lines: list[str] = []
+            i += 1
+            while i < total_lines and not lines[i].strip().startswith("```"):
+                code_lines.append(lines[i])
+                i += 1
+            i += 1  # skip closing ```
+            code_content = "\n".join(code_lines).strip("\n")
+            if code_content:
+                nodes.append({"tag": "pre", "children": [{"tag": "code", "children": [code_content]}]})
+            continue
+
+        # Horizontal rule
+        if re.match(r"^(?:[-*_]\s*){3,}$", stripped):
+            nodes.append({"tag": "hr"})
+            i += 1
+            continue
+
+        # Standalone image: ![caption](url)
+        img_match = re.match(r"^!\[([^\]]*)\]\((https?://[^)\s]+)\)$", stripped)
+        if img_match:
+            caption = img_match.group(1).strip()
+            img_url = img_match.group(2).strip()
+            fig_children: list[dict[str, Any]] = [{"tag": "img", "attrs": {"src": img_url}}]
+            if caption:
+                fig_children.append({"tag": "figcaption", "children": [caption]})
+            nodes.append({"tag": "figure", "children": fig_children})
+            i += 1
+            continue
+
+        # Headings (# / ## / ### -> h3; ####+ -> h4, since Telegraph supports only h3/h4)
+        heading_match = re.match(r"^(#{1,6})\s+(.+)$", stripped)
+        if heading_match:
+            level = len(heading_match.group(1))
+            heading_text = heading_match.group(2).strip()
+            tag = "h3" if level <= 3 else "h4"
+            children = parse_inline_markdown(heading_text)
+            if children:
+                nodes.append({"tag": tag, "children": children})
+            i += 1
+            continue
+
+        # Blockquote (> ...)
+        if stripped.startswith(">"):
+            quote_lines: list[str] = []
+            while i < total_lines and lines[i].strip().startswith(">"):
+                q_line = re.sub(r"^>\s?", "", lines[i].strip())
+                if q_line:
+                    quote_lines.append(q_line)
+                i += 1
+            if quote_lines:
+                q_children: list[Any] = []
+                for idx_q, ql in enumerate(quote_lines):
+                    if idx_q > 0:
+                        q_children.append({"tag": "br"})
+                    q_children.extend(parse_inline_markdown(ql))
+                nodes.append({"tag": "blockquote", "children": q_children})
+            continue
+
+        # Unordered list (- / * / +)
+        if re.match(r"^[-*+]\s+", stripped):
+            li_nodes: list[dict[str, Any]] = []
+            while i < total_lines and re.match(r"^[-*+]\s+", lines[i].strip()):
+                item_text = re.sub(r"^[-*+]\s+", "", lines[i].strip())
+                children = parse_inline_markdown(item_text)
+                if children:
+                    li_nodes.append({"tag": "li", "children": children})
+                i += 1
+            if li_nodes:
+                nodes.append({"tag": "ul", "children": li_nodes})
+            continue
+
+        # Ordered list (1. ...)
+        if re.match(r"^\d+\.\s+", stripped):
+            li_nodes = []
+            while i < total_lines and re.match(r"^\d+\.\s+", lines[i].strip()):
+                item_text = re.sub(r"^\d+\.\s+", "", lines[i].strip())
+                children = parse_inline_markdown(item_text)
+                if children:
+                    li_nodes.append({"tag": "li", "children": children})
+                i += 1
+            if li_nodes:
+                nodes.append({"tag": "ol", "children": li_nodes})
+            continue
+
+        # Paragraph (collect consecutive plain lines)
+        para_lines: list[str] = []
+        while i < total_lines:
+            cur = lines[i].strip()
+            if (
+                not cur
+                or cur.startswith("```")
+                or cur.startswith(">")
+                or re.match(r"^(#{1,6})\s+", cur)
+                or re.match(r"^(?:[-*_]\s*){3,}$", cur)
+                or re.match(r"^!\[([^\]]*)\]\((https?://[^)\s]+)\)$", cur)
+                or re.match(r"^[-*+]\s+", cur)
+                or re.match(r"^\d+\.\s+", cur)
+            ):
+                break
+            para_lines.append(cur)
+            i += 1
+
+        if para_lines:
+            paragraph_text = " ".join(para_lines)
+            children = parse_inline_markdown(paragraph_text)
+            if children:
+                nodes.append({"tag": "p", "children": children})
+
+    return nodes
+
+
+def ensure_telegraph_token(existing_token: str) -> str:
+    token = existing_token.strip()
+    if token:
+        return token
+
+    logger.info("TELEGRAPH_ACCESS_TOKEN is empty; creating a new Telegraph account...")
+    resp = requests.post(
+        "https://api.telegra.ph/createAccount",
+        data={
+            "short_name": "DesignRadar",
+            "author_name": "Design Trends Radar",
+        },
+        timeout=HTTP_TIMEOUT,
+    )
+    resp.raise_for_status()
+    data = resp.json()
+    if not data.get("ok"):
+        raise RuntimeError(f"Telegraph createAccount failed: {data.get('error')}")
+
+    new_token = data["result"]["access_token"]
+    logger.info(
+        "Created new Telegraph account. Optionally save TELEGRAPH_ACCESS_TOKEN in .env / GitHub Secrets to reuse it."
+    )
+    return new_token
+
+
+def publish_to_telegraph(title: str, article_markdown: str, access_token: str) -> str:
+    token = ensure_telegraph_token(access_token)
+    nodes = markdown_to_telegraph_nodes(article_markdown)
+    content_json = json.dumps(nodes, ensure_ascii=False)
+
+    # Telegraph enforces ~64KB content limit; gracefully trim trailing nodes only if needed
+    max_bytes = 62_000
+    while len(content_json.encode("utf-8")) > max_bytes and len(nodes) > 5:
+        nodes.pop()
+        content_json = json.dumps(nodes, ensure_ascii=False)
+
+    resp = requests.post(
+        "https://api.telegra.ph/createPage",
+        data={
+            "access_token": token,
+            "title": title[:256],
+            "author_name": "Design Trends Radar",
+            "content": content_json,
+            "return_content": "false",
+        },
+        timeout=HTTP_TIMEOUT,
+    )
+    resp.raise_for_status()
+    data = resp.json()
+    if not data.get("ok"):
+        raise RuntimeError(f"Telegraph createPage failed: {data.get('error')}")
+
+    page_url = data["result"]["url"]
+    logger.info("Published to Telegraph: %s", page_url)
+    return page_url
+
+
+# ---------------------------------------------------------------------------
+# Telegram Bot API Notification
+# ---------------------------------------------------------------------------
+
+def format_teaser_for_telegram_html(teaser: str) -> str:
+    """Safely HTML-escape teaser while preserving simple **bold** emphasis."""
+    escaped = html.escape(teaser.strip())
+    escaped = re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", escaped)
+    return escaped
+
+
+def send_telegram_digest(
+    bot_token: str,
+    chat_id: str,
+    week_label: str,
+    title: str,
+    teaser: str,
+    stats: CollectionStats,
+    telegraph_url: str,
+) -> None:
+    safe_title = html.escape(title)
+    safe_teaser = format_teaser_for_telegram_html(teaser)
+    safe_url = html.escape(telegraph_url, quote=True)
+
+    message = (
+        f"🧭 <b>Design Trends Radar · {html.escape(week_label)}</b>\n"
+        f"<b>{safe_title}</b>\n\n"
+        f"{safe_teaser}\n\n"
+        f"📊 Обработано источников: <b>{stats.sources_ok}/{stats.sources_total}</b> "
+        f"(RSS: {stats.rss_ok}, YouTube: {stats.youtube_ok}, Reddit: {stats.reddit_ok}) · "
+        f"материалов: <b>{stats.items_count}</b>\n"
+        f"📖 <a href=\"{safe_url}\">Читать полный выпуск в Telegraph (Instant View)</a>"
+    )
+
+    api_url = f"https://api.telegram.org/bot{bot_token}/sendMessage"
+    resp = requests.post(
+        api_url,
+        json={
+            "chat_id": chat_id,
+            "text": message,
+            "parse_mode": "HTML",
+            "disable_web_page_preview": False,
+        },
+        timeout=HTTP_TIMEOUT,
+    )
+    resp.raise_for_status()
+    data = resp.json()
+    if not data.get("ok"):
+        raise RuntimeError(f"Telegram sendMessage failed: {data}")
+    logger.info("Sent Telegram digest to chat_id=%s", chat_id)
+
+
+# ---------------------------------------------------------------------------
+# Archive & README.md Updater
+# ---------------------------------------------------------------------------
+
+def save_archive_and_update_readme(
+    week_label: str,
+    title: str,
+    teaser: str,
+    article_markdown: str,
+    telegraph_url: str,
+    stats: CollectionStats,
+) -> Path:
+    ARCHIVE_DIR.mkdir(parents=True, exist_ok=True)
+    archive_file = ARCHIVE_DIR / f"{week_label}.md"
+    today_str = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+
+    archive_content = (
+        f"# {title}\n\n"
+        f"- **Выпуск:** {week_label}\n"
+        f"- **Дата публикации:** {today_str} (UTC)\n"
+        f"- **Telegraph:** {telegraph_url}\n"
+        f"- **Обработано источников:** {stats.sources_ok}/{stats.sources_total} "
+        f"(RSS: {stats.rss_ok}, YouTube: {stats.youtube_ok}, Reddit: {stats.reddit_ok}), "
+        f"материалов: {stats.items_count}\n\n"
+        f"## Короткий тизер\n\n"
+        f"{teaser}\n\n"
+        f"---\n\n"
+        f"{article_markdown}\n"
+    )
+    archive_file.write_text(archive_content, encoding="utf-8")
+    logger.info("Saved archive issue to %s", archive_file)
+
+    entry_line = (
+        f"- **[{week_label} — {title}](archive/{week_label}.md)** "
+        f"· [Telegraph]({telegraph_url}) · {today_str}"
+    )
+
+    if not README_PATH.exists():
+        readme_text = (
+            "# Design Trends Radar\n\n"
+            "Автоматический еженедельный Deep Research бот для графического и digital-дизайнера.\n\n"
+            "## Архив выпусков\n\n"
+            f"{ARCHIVE_START_MARKER}\n"
+            f"{entry_line}\n"
+            f"{ARCHIVE_END_MARKER}\n"
+        )
+        README_PATH.write_text(readme_text, encoding="utf-8")
+        logger.info("Created README.md with archive entry.")
+        return archive_file
+
+    readme_text = README_PATH.read_text(encoding="utf-8")
+    if ARCHIVE_START_MARKER in readme_text and ARCHIVE_END_MARKER in readme_text:
+        before, rest = readme_text.split(ARCHIVE_START_MARKER, 1)
+        middle, after = rest.split(ARCHIVE_END_MARKER, 1)
+
+        existing_lines = [
+            line for line in middle.strip().splitlines()
+            if line.strip() and f"(archive/{week_label}.md)" not in line
+        ]
+        # Ignore placeholder text if present
+        existing_lines = [line for line in existing_lines if not line.strip().startswith("_Выпуски")]
+
+        new_lines = [entry_line] + existing_lines
+        updated_readme = (
+            f"{before}{ARCHIVE_START_MARKER}\n"
+            + "\n".join(new_lines)
+            + f"\n{ARCHIVE_END_MARKER}{after}"
+        )
+    else:
+        updated_readme = (
+            readme_text.rstrip()
+            + "\n\n## Архив выпусков\n\n"
+            + f"{ARCHIVE_START_MARKER}\n{entry_line}\n{ARCHIVE_END_MARKER}\n"
+        )
+
+    README_PATH.write_text(updated_readme, encoding="utf-8")
+    logger.info("Updated README.md with link to archive/%s.md", week_label)
+    return archive_file
+
+
+# ---------------------------------------------------------------------------
+# Main Pipeline
+# ---------------------------------------------------------------------------
+
+def main() -> None:
+    load_dotenv(BASE_DIR / ".env")
+
+    gemini_api_key = os.getenv("GEMINI_API_KEY", "").strip()
+    gemini_model = os.getenv("GEMINI_MODEL", "gemini-2.5-flash").strip() or "gemini-2.5-flash"
+    telegram_bot_token = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
+    telegram_chat_id = os.getenv("TELEGRAM_CHAT_ID", "").strip()
+    telegraph_access_token = os.getenv("TELEGRAPH_ACCESS_TOKEN", "").strip()
+    days_back = int(os.getenv("DAYS_BACK", "7").strip() or "7")
+
+    missing = [
+        name
+        for name, val in [
+            ("GEMINI_API_KEY", gemini_api_key),
+            ("TELEGRAM_BOT_TOKEN", telegram_bot_token),
+            ("TELEGRAM_CHAT_ID", telegram_chat_id),
+        ]
+        if not val
+    ]
+    if missing:
+        logger.error("Missing required environment variables: %s", ", ".join(missing))
+        sys.exit(1)
+
+    if not SOURCES_PATH.exists():
+        logger.error("Sources config not found: %s", SOURCES_PATH)
+        sys.exit(1)
+
+    sources = json.loads(SOURCES_PATH.read_text(encoding="utf-8"))
+    now_utc = datetime.now(timezone.utc)
+    cutoff_dt = now_utc - timedelta(days=days_back)
+    iso_year, iso_week, _ = now_utc.isocalendar()
+    week_label = f"{iso_year}-W{iso_week:02d}"
+
+    logger.info(
+        "Starting Design Trends Radar for %s (looking back %d days since %s)",
+        week_label,
+        days_back,
+        cutoff_dt.strftime("%Y-%m-%d"),
+    )
+
+    stats = CollectionStats()
+    items: list[ContentItem] = []
+
+    items.extend(collect_rss(sources.get("rss", []), cutoff_dt, stats))
+    items.extend(collect_youtube(sources.get("youtube", []), cutoff_dt, stats))
+    items.extend(collect_reddit(sources.get("reddit", []), cutoff_dt, stats))
+
+    stats.items_count = len(items)
+    logger.info(
+        "Collection finished: %d items from %d/%d sources (RSS %d/%d, YouTube %d/%d, Reddit %d/%d)",
+        stats.items_count,
+        stats.sources_ok,
+        stats.sources_total,
+        stats.rss_ok,
+        stats.rss_total,
+        stats.youtube_ok,
+        stats.youtube_total,
+        stats.reddit_ok,
+        stats.reddit_total,
+    )
+
+    if not items:
+        logger.error("No items were collected from any source. Aborting.")
+        sys.exit(1)
+
+    corpus_text, valid_urls, valid_image_urls = build_corpus_prompt(items)
+    client = genai.Client(api_key=gemini_api_key)
+
+    # Pass 1: Analytical Dossier
+    dossier = run_pass1_dossier(
+        client=client,
+        model=gemini_model,
+        corpus_text=corpus_text,
+        valid_urls=valid_urls,
+        valid_image_urls=valid_image_urls,
+        week_label=week_label,
+        days_back=days_back,
+    )
+
+    # Pass 2: Full Russian Issue + Teaser + Short Title
+    issue = run_pass2_article(
+        client=client,
+        model=gemini_model,
+        dossier=dossier,
+        valid_image_urls=valid_image_urls,
+        week_label=week_label,
+        stats=stats,
+    )
+
+    # Publish to Telegraph (Instant View)
+    telegraph_url = publish_to_telegraph(
+        title=issue["title"],
+        article_markdown=issue["article_markdown"],
+        access_token=telegraph_access_token,
+    )
+
+    # Send Telegram Digest
+    send_telegram_digest(
+        bot_token=telegram_bot_token,
+        chat_id=telegram_chat_id,
+        week_label=week_label,
+        title=issue["title"],
+        teaser=issue["telegram_teaser"],
+        stats=stats,
+        telegraph_url=telegraph_url,
+    )
+
+    # Archive & Update README.md
+    save_archive_and_update_readme(
+        week_label=week_label,
+        title=issue["title"],
+        teaser=issue["telegram_teaser"],
+        article_markdown=issue["article_markdown"],
+        telegraph_url=telegraph_url,
+        stats=stats,
+    )
+
+    logger.info("Design Trends Radar finished successfully for %s!", week_label)
+
+
+if __name__ == "__main__":
+    main()

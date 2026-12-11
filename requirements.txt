@@ -1,0 +1,6 @@
+google-genai
+feedparser
+trafilatura
+youtube-transcript-api
+requests
+python-dotenv
