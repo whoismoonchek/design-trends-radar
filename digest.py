@@ -584,7 +584,7 @@ def collect_reddit(
     cutoff_ts = cutoff_dt.timestamp()
 
     for sub in subreddits:
-        subreddit = sub.strip().lstrip("r/")
+        subreddit = sub.strip().removeprefix("r/")
         if not subreddit:
             continue
 
