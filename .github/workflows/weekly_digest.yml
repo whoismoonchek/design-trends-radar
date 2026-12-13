@@ -2,7 +2,7 @@ name: Weekly Design Trends Radar
 
 on:
   schedule:
-    - cron: '0 18 * * 0'
+    - cron: '37 17 * * 0'
   workflow_dispatch:
 
 permissions:
