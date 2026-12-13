@@ -800,6 +800,37 @@ def generate_with_retry(
     raise last_exc  # pragma: no cover
 
 
+def generate_json_with_retry(
+    client: genai.Client,
+    model: str,
+    contents: str,
+    config: types.GenerateContentConfig,
+    json_retries: int = 2,
+) -> dict[str, Any]:
+    """Call Gemini and parse JSON, retrying the request up to `json_retries` times on JSONDecodeError."""
+    total_attempts = 1 + json_retries
+    for attempt in range(1, total_attempts + 1):
+        response = generate_with_retry(
+            client=client,
+            model=model,
+            contents=contents,
+            config=config,
+        )
+        try:
+            return parse_json_response(response.text)
+        except json.JSONDecodeError as exc:
+            if attempt >= total_attempts:
+                raise
+            logger.warning(
+                "Gemini returned invalid JSON on attempt %d/%d (%s). Retrying request...",
+                attempt,
+                total_attempts,
+                exc,
+            )
+            time.sleep(3)
+    raise RuntimeError("Unreachable")  # pragma: no cover
+
+
 def run_pass1_dossier(
     client: genai.Client,
     model: str,
@@ -935,7 +966,7 @@ YouTube-превью (высокий CTR), обложки, рекламные б
         },
     )
 
-    response = generate_with_retry(
+    dossier = generate_json_with_retry(
         client=client,
         model=model,
         contents=prompt,
@@ -943,11 +974,10 @@ YouTube-превью (высокий CTR), обложки, рекламные б
             response_mime_type="application/json",
             response_schema=dossier_schema,
             temperature=0.3,
-            max_output_tokens=12000,
+            max_output_tokens=32000,
         ),
+        json_retries=2,
     )
-
-    dossier = parse_json_response(response.text)
 
     # Strictly filter verified_images to only URLs present in collected data (up to 4)
     clean_images: list[dict[str, str]] = []
@@ -1062,7 +1092,7 @@ def run_pass2_article(
         },
     )
 
-    response = generate_with_retry(
+    result = generate_json_with_retry(
         client=client,
         model=model,
         contents=prompt,
@@ -1070,11 +1100,10 @@ def run_pass2_article(
             response_mime_type="application/json",
             response_schema=article_schema,
             temperature=0.6,
-            max_output_tokens=24576,
+            max_output_tokens=48000,
         ),
+        json_retries=2,
     )
-
-    result = parse_json_response(response.text)
     title = clean_whitespace(result.get("title", f"Design Trends Radar — {week_label}"))
     teaser = trim_teaser(result.get("telegram_teaser", ""), max_len=900)
     article_md = sanitize_article_images(result.get("article_markdown", "").strip(), valid_image_urls)
