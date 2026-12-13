@@ -1,6 +1,6 @@
-google-genai
-feedparser
-trafilatura
-youtube-transcript-api
-requests
-python-dotenv
+google-genai==3.8.0
+feedparser==6.0.14
+trafilatura==2.4.0
+youtube-transcript-api==1.2.6
+requests==2.34.2
+python-dotenv==1.2.4
