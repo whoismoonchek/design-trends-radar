@@ -117,6 +117,16 @@ class CollectionStats:
     def sources_total(self) -> int:
         return self.rss_total + self.youtube_total + self.reddit_total
 
+    def format_breakdown(self) -> str:
+        parts: list[str] = []
+        if self.rss_total > 0:
+            parts.append(f"RSS: {self.rss_ok}")
+        if self.youtube_total > 0:
+            parts.append(f"YouTube: {self.youtube_ok}")
+        if self.reddit_total > 0:
+            parts.append(f"Reddit: {self.reddit_ok}")
+        return ", ".join(parts)
+
 
 # ---------------------------------------------------------------------------
 # Text & URL Utilities
@@ -1393,12 +1403,15 @@ def send_telegram_digest(
     safe_teaser = format_teaser_for_telegram_html(teaser)
     safe_url = html.escape(telegraph_url, quote=True)
 
+    breakdown = stats.format_breakdown()
+    breakdown_str = f" ({breakdown})" if breakdown else ""
+
     message = (
         f"🧭 <b>Design Trends Radar · {html.escape(week_label)}</b>\n"
         f"<b>{safe_title}</b>\n\n"
         f"{safe_teaser}\n\n"
-        f"📊 Обработано источников: <b>{stats.sources_ok}/{stats.sources_total}</b> "
-        f"(RSS: {stats.rss_ok}, YouTube: {stats.youtube_ok}, Reddit: {stats.reddit_ok}) · "
+        f"📊 Обработано источников: <b>{stats.sources_ok}/{stats.sources_total}</b>"
+        f"{breakdown_str} · "
         f"материалов: <b>{stats.items_count}</b>\n"
         f"📖 <a href=\"{safe_url}\">Читать полный выпуск в Telegraph (Instant View)</a>"
     )
@@ -1443,13 +1456,16 @@ def save_archive_and_update_readme(
         archive_stem = f"{week_label}-{now_utc.strftime('%m-%d')}"
         archive_file = ARCHIVE_DIR / f"{archive_stem}.md"
 
+    breakdown = stats.format_breakdown()
+    breakdown_str = f" ({breakdown})" if breakdown else ""
+
     archive_content = (
         f"# {title}\n\n"
         f"- **Выпуск:** {archive_stem}\n"
         f"- **Дата публикации:** {today_str} (UTC)\n"
         f"- **Telegraph:** {telegraph_url}\n"
-        f"- **Обработано источников:** {stats.sources_ok}/{stats.sources_total} "
-        f"(RSS: {stats.rss_ok}, YouTube: {stats.youtube_ok}, Reddit: {stats.reddit_ok}), "
+        f"- **Обработано источников:** {stats.sources_ok}/{stats.sources_total}"
+        f"{breakdown_str}, "
         f"материалов: {stats.items_count}\n\n"
         f"## Короткий тизер\n\n"
         f"{teaser}\n\n"
