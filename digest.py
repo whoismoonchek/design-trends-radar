@@ -1396,12 +1396,18 @@ def save_archive_and_update_readme(
     stats: CollectionStats,
 ) -> Path:
     ARCHIVE_DIR.mkdir(parents=True, exist_ok=True)
-    archive_file = ARCHIVE_DIR / f"{week_label}.md"
-    today_str = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    now_utc = datetime.now(timezone.utc)
+    today_str = now_utc.strftime("%Y-%m-%d")
+
+    archive_stem = week_label
+    archive_file = ARCHIVE_DIR / f"{archive_stem}.md"
+    if archive_file.exists():
+        archive_stem = f"{week_label}-{now_utc.strftime('%m-%d')}"
+        archive_file = ARCHIVE_DIR / f"{archive_stem}.md"
 
     archive_content = (
         f"# {title}\n\n"
-        f"- **Выпуск:** {week_label}\n"
+        f"- **Выпуск:** {archive_stem}\n"
         f"- **Дата публикации:** {today_str} (UTC)\n"
         f"- **Telegraph:** {telegraph_url}\n"
         f"- **Обработано источников:** {stats.sources_ok}/{stats.sources_total} "
@@ -1416,7 +1422,7 @@ def save_archive_and_update_readme(
     logger.info("Saved archive issue to %s", archive_file)
 
     entry_line = (
-        f"- **[{week_label} — {title}](archive/{week_label}.md)** "
+        f"- **[{archive_stem} — {title}](archive/{archive_stem}.md)** "
         f"· [Telegraph]({telegraph_url}) · {today_str}"
     )
 
@@ -1440,10 +1446,8 @@ def save_archive_and_update_readme(
 
         existing_lines = [
             line for line in middle.strip().splitlines()
-            if line.strip() and f"(archive/{week_label}.md)" not in line
+            if line.strip() and not line.strip().startswith("_Выпуски")
         ]
-        # Ignore placeholder text if present
-        existing_lines = [line for line in existing_lines if not line.strip().startswith("_Выпуски")]
 
         new_lines = [entry_line] + existing_lines
         updated_readme = (
@@ -1459,7 +1463,7 @@ def save_archive_and_update_readme(
         )
 
     README_PATH.write_text(updated_readme, encoding="utf-8")
-    logger.info("Updated README.md with link to archive/%s.md", week_label)
+    logger.info("Updated README.md with link to archive/%s.md", archive_stem)
     return archive_file
 
 
