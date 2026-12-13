@@ -110,5 +110,6 @@ Add these repository secrets under **Settings → Secrets and variables → Acti
 ## Архив выпусков
 
 <!-- ARCHIVE_LIST_START -->
+- **[2026-W50-12-13 — Headless-дизайн, возвращение тактильного крафта и мультикогортные превью](archive/2026-W50-12-13.md)** · [Telegraph](https://telegra.ph/Headless-dizajn-vozvrashchenie-taktilnogo-krafta-i-multikogortnye-prevyu-12-13) · 2026-12-13
 - **[2026-W50 — Конец эпохи одной обложки: динамический YouTube, анти-AI крафт и тактильный дизайн](archive/2026-W50.md)** · [Telegraph](https://telegra.ph/Konec-ehpohi-odnoj-oblozhki-dinamicheskij-YouTube-anti-AI-kraft-i-taktilnyj-dizajn-12-11) · 2026-12-11
 <!-- ARCHIVE_LIST_END -->
