@@ -60,6 +60,7 @@ MAX_ARTICLE_CHARS = 3500
 MAX_TRANSCRIPT_CHARS = 5000
 MAX_REDDIT_TEXT_CHARS = 3000
 MAX_CORPUS_CHARS = 240_000
+SPONSORED_KEYWORDS = ("sponsored", "partner-content", "advertorial", "paid-post")
 
 BROWSER_HEADERS = {
     "User-Agent": (
@@ -296,6 +297,12 @@ def collect_rss(
             link = normalize_url(entry.get("link"))
             title = clean_whitespace(entry.get("title", "Без заголовка"))
             if not link:
+                continue
+
+            lower_link = link.lower()
+            lower_title = title.lower()
+            if any(kw in lower_link or kw in lower_title for kw in SPONSORED_KEYWORDS):
+                logger.info("Skipping sponsored RSS item [%s]: %s (%s)", name, title, link)
                 continue
 
             image_url = extract_rss_entry_image(entry, link)
