@@ -11,6 +11,7 @@ permissions:
 jobs:
   weekly-digest:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
 
     steps:
       - name: Checkout repository
@@ -49,5 +50,6 @@ jobs:
             echo "No changes in archive/ or README.md to commit."
           else
             git commit -m "Weekly digest: $(date -u +%G-W%V)"
+            git pull --rebase
             git push
           fi
