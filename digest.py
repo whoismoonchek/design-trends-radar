@@ -486,6 +486,14 @@ def collect_youtube(
             except Exception as exc:
                 logger.warning("YouTube transcript failed [%s / %s]: %s", label, video_id, exc)
 
+            logger.info(
+                "YouTube [%s] video %s (%s): subtitles=%s",
+                label,
+                video_id,
+                title,
+                f"{len(transcript)} chars" if transcript else "нет",
+            )
+
             if transcript:
                 combined_text = f"Субтитры видео: {truncate_text(transcript, MAX_TRANSCRIPT_CHARS)}"
                 if description:
