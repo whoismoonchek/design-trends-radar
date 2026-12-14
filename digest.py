@@ -24,6 +24,7 @@ import os
 import re
 import sys
 import time
+from collections import Counter
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -90,6 +91,20 @@ MAX_TRANSCRIPT_CHARS = 5000
 MAX_REDDIT_TEXT_CHARS = 3000
 MAX_CORPUS_CHARS = 240_000
 SPONSORED_KEYWORDS = ("sponsored", "partner-content", "advertorial", "paid-post")
+RELEVANCE_MIN_SCORE = 6
+FILTER_BATCH_SIZE = 80
+
+PROJECT_GOAL = (
+    "Читатель — начинающий графический дизайнер из Польши, готовится искать работу "
+    "(junior graphic designer). Делает превью для YouTube, обложки и баннеры для соцсетей, "
+    "рекламные креативы; изучает Blender. По вакансиям работодатели требуют: "
+    "Photoshop/Illustrator/InDesign, Figma, After Effects/Premiere (motion), понимание форматов "
+    "соцсетей и рекламы, графику для e-commerce, ИИ-инструменты (Midjourney, Firefly, Nano Banana), "
+    "Blender как плюс, понимание трендов и связи дизайна с бизнес-целями. Выпуск должен помогать "
+    "соответствовать этим требованиям и уверенно говорить о трендах на собеседовании.\n"
+    "НЕ интересно: корпоративный ребрендинг ради самого ребрендинга, книжный/музейный дизайн, "
+    "архитектура, UX-исследования, бизнес-новости без связи с дизайном."
+)
 
 BROWSER_HEADERS = {
     "User-Agent": (
@@ -1732,6 +1747,157 @@ def analyze_youtube_thumbnails(
     return result
 
 
+def _item_bucket(item: ContentItem) -> str:
+    if item.source_type == "google_news":
+        query = item.extra.get("query")
+        return f"Google News [{query}]" if query else item.source_name
+    if item.source_type == "youtube_search":
+        query = item.extra.get("query")
+        return f"YouTube Search [{query}]" if query else item.source_name
+    return item.source_name
+
+
+def filter_relevant_items(
+    client: genai.Client,
+    model: str,
+    items: list[ContentItem],
+    min_score: int = RELEVANCE_MIN_SCORE,
+) -> tuple[list[ContentItem], dict[str, Any]]:
+    """Drop sponsored items immediately, then score remaining items 1-10 via Gemini and keep >= min_score."""
+    sponsored_dropped: list[ContentItem] = []
+    candidates: list[ContentItem] = []
+
+    for item in items:
+        if is_sponsored_content(item.title, item.url):
+            sponsored_dropped.append(item)
+            logger.info("Filter dropped sponsored [%s]: %s (%s)", _item_bucket(item), item.title, item.url)
+        else:
+            candidates.append(item)
+
+    if not candidates:
+        return [], {
+            "total": len(items),
+            "sponsored_dropped": len(sponsored_dropped),
+            "low_score_dropped": 0,
+            "kept": 0,
+            "dropped_by_source": Counter(_item_bucket(i) for i in sponsored_dropped),
+            "kept_by_source": Counter(),
+        }
+
+    logger.info(
+        "Running Gemini relevance filter on %d items (dropped %d sponsored immediately) with model %s...",
+        len(candidates),
+        len(sponsored_dropped),
+        model,
+    )
+
+    scores_schema = types.Schema(
+        type=types.Type.OBJECT,
+        required=["ratings"],
+        properties={
+            "ratings": types.Schema(
+                type=types.Type.ARRAY,
+                items=types.Schema(
+                    type=types.Type.OBJECT,
+                    required=["id", "score"],
+                    properties={
+                        "id": types.Schema(type=types.Type.INTEGER),
+                        "score": types.Schema(type=types.Type.INTEGER),
+                    },
+                ),
+            ),
+        },
+    )
+
+    scores_by_idx: dict[int, int] = {}
+    for start in range(0, len(candidates), FILTER_BATCH_SIZE):
+        batch = candidates[start : start + FILTER_BATCH_SIZE]
+        lines: list[str] = []
+        for offset, item in enumerate(batch):
+            item_id = start + offset + 1
+            snippet = truncate_text(clean_whitespace(item.text), 300)
+            lines.append(
+                f"#{item_id} | Источник: {item.source_name} ({item.source_type}) | Заголовок: {item.title}\n"
+                f"Текст: {snippet}"
+            )
+
+        filter_prompt = f"""Ты — строгий редактор-отборщик для еженедельной рассылки «Design Trends Radar».
+
+ЦЕЛЬ ПРОЕКТА И ПРОФИЛЬ ЧИТАТЕЛЯ:
+{PROJECT_GOAL}
+
+ЗАДАЧА:
+Оцени КАЖДЫЙ материал ниже по шкале от 1 до 10 по практической пользе для этого читателя:
+- 9–10: прямое попадание (новые фичи Photoshop/Illustrator/InDesign/Figma/After Effects/Premiere/Canva/Blender, прорывные ИИ-инструменты для графики и видео, форматы и размеры соцсетей/рекламы, YouTube-превью и CTR, e-commerce графика, сильные кейсы для собеседования).
+- 6–8: полезный контекст, приёмы, тренды/антитренды дизайна, смежные советы для digital-дизайнера и креативов.
+- 1–5: нерелевантно (корпоративный ребрендинг ради ребрендинга, книжный/музейный дизайн, архитектура, чистые UX-исследования, общие бизнес/политические/крипто/ИИ-новости без связи с визуальным дизайном, реклама или вода).
+
+Верни строго валидный JSON со списком `ratings` для КАЖДОГО номера из списка ниже (`id` и целое число `score` от 1 до 10).
+
+СПИСОК МАТЕРИАЛОВ:
+""" + "\n\n".join(lines)
+
+        result = generate_json_with_retry(
+            client=client,
+            model=model,
+            contents=filter_prompt,
+            config=types.GenerateContentConfig(
+                response_mime_type="application/json",
+                response_schema=scores_schema,
+                temperature=0.1,
+                max_output_tokens=8192,
+            ),
+            json_retries=2,
+        )
+        for entry in result.get("ratings", []) or []:
+            try:
+                rid = int(entry.get("id"))
+                rscore = max(1, min(10, int(entry.get("score"))))
+                scores_by_idx[rid] = rscore
+            except (TypeError, ValueError):
+                continue
+
+    kept: list[ContentItem] = []
+    low_score_dropped: list[ContentItem] = []
+
+    for idx, item in enumerate(candidates, start=1):
+        score = scores_by_idx.get(idx, 0)
+        item.extra["relevance_score"] = score
+        if score >= min_score:
+            kept.append(item)
+        else:
+            low_score_dropped.append(item)
+
+    dropped_by_source = Counter(_item_bucket(i) for i in (sponsored_dropped + low_score_dropped))
+    kept_by_source = Counter(_item_bucket(i) for i in kept)
+    dropped_by_type = Counter(i.source_type for i in (sponsored_dropped + low_score_dropped))
+
+    logger.info(
+        "Relevance filter complete: kept %d/%d items (score >= %d); dropped %d sponsored, %d low-score.",
+        len(kept),
+        len(items),
+        min_score,
+        len(sponsored_dropped),
+        len(low_score_dropped),
+    )
+    if dropped_by_type:
+        type_summary = ", ".join(f"{k}: {v}" for k, v in dropped_by_type.most_common())
+        logger.info("Dropped by source type: %s", type_summary)
+    if dropped_by_source:
+        src_summary = ", ".join(f"{k}: {v}" for k, v in dropped_by_source.most_common())
+        logger.info("Dropped by source: %s", src_summary)
+
+    report = {
+        "total": len(items),
+        "sponsored_dropped": len(sponsored_dropped),
+        "low_score_dropped": len(low_score_dropped),
+        "kept": len(kept),
+        "dropped_by_source": dropped_by_source,
+        "kept_by_source": kept_by_source,
+    }
+    return kept, report
+
+
 def run_pass1_dossier(
     client: genai.Client,
     model: str,
@@ -1743,24 +1909,31 @@ def run_pass1_dossier(
 ) -> dict[str, Any]:
     logger.info("Running Gemini Pass 1 (research dossier synthesis) with model %s...", model)
 
-    prompt = f"""Ты — ведущий дизайн-исследователь и арт-директор с экспертизой в графическом и digital-дизайне:
-YouTube-превью (высокий CTR), обложки, рекламные баннеры, визуал для соцсетей, тренды/антитренды, обновления Photoshop, Figma, 3D (Blender) и ИИ-инструментов.
+    prompt = f"""Ты — ведущий дизайн-исследователь и арт-директор, который готовит еженедельное исследовательское досье для рассылки «Design Trends Radar».
 
-Ниже собранный массив материалов за последние {days_back} дней (неделя {week_label}) из RSS-медиа, YouTube-каналов (субтитры) и Reddit (посты + топ-5 комментариев).
+ЦЕЛЬ ПРОЕКТА И ПРОФИЛЬ ЧИТАТЕЛЯ:
+{PROJECT_GOAL}
+
+Ниже собранный и отфильтрованный массив материалов за последние {days_back} дней (неделя {week_label}) из RSS-медиа, Google News, YouTube-каналов, YouTube Search, CropDen (размеры соцсетей) и Product Hunt.
 
 ЗАДАЧА (ПРОХОД 1 — ДОСЬЕ):
 Проанализируй ВЕСЬ массив и верни строго валидный JSON по заданной схеме:
-1. `main_shift` — главный визуальный или индустриальный сдвиг недели (тезис + подробное обоснование из данных).
-2. `visual_trends` — 3–5 повторяющихся визуальных трендов недели (название, суть, механика почему работает, практическое применение в превью/баннерах/обложках, подтверждающие URL строго из массива).
-3. `anti_trends` — 2–4 антитренда и точки усталости аудитории (название, почему вызывает слепоту/негатив, чем заменить, подтверждающие URL строго из массива).
-4. `tool_and_platform_updates` — практические обновления Photoshop / Figma / 3D / ИИ / соцсетей и YouTube-платформы (инструмент, что вышло/изменилось, как влияет на пайплайн дизайнера, URL).
-5. `linkedin_cases` — 1–2 сильных кейса или дискуссии недели для экспертного контекста на LinkedIn (название кейса, суть, угол для комментария/поста, URL).
-6. `top_links` — 6–10 лучших ссылок строго из поля `URL:` исходных данных (title, url, why_important).
-7. `verified_images` — до 4 проверенных Image URL СТРОГО из поля `Image URL:` исходных данных (не придумывай и не меняй ни одного символа в URL; выбирай самые показательные для иллюстрации трендов/кейсов).
+1. `main_news` — 3–5 самых важных новостей недели для начинающего графического дизайнера (заголовок, суть, почему важно для работы и бизнес-целей, подтверждающие URL строго из массива).
+2. `youtube_and_thumbnails` — новости YouTube / YouTube Studio, приёмы по превью и CTR из статей и видео (тема, суть, практическое применение, URL).
+3. `social_and_ads` — форматы соцсетей (Instagram, TikTok, YouTube Shorts, Meta Ads), новые фичи платформ, рекламные креативы, e-commerce графика, а также изменения размеров/безопасных зон из CropDen (тема, суть, практическое применение, URL).
+4. `ai_tools` — ИИ-инструменты для дизайнера (Midjourney, Adobe Firefly, Nano Banana, генераторы изображений/видео, ИИ-функции в редакторах): инструмент, что вышло, что умеет, бесплатно ли / модель доступа (только если это есть в данных, иначе «в источнике не уточняется»), стоит ли пробовать джуниору, URL.
+5. `adobe_figma_canva` — обновления Photoshop, Illustrator, InDesign, Figma, Canva: инструмент, что обновилось, как конкретно ускоряет работу дизайнера, URL.
+6. `motion_and_video` — After Effects, Premiere, анимация для соцсетей и рекламных креативов (тема, суть, практическое применение, URL).
+7. `blender_and_3d` — релизы Blender, приёмы, использование 3D в превью, обложках и баннерах (тема, суть, практическое применение, URL).
+8. `interview_case` — 1 сильный кейс или профессиональный спор недели для собеседования (название, суть, аргументы «за», аргументы «против», как коротко и уверенно сформулировать своё мнение джуниору, URL). Если сильного кейса/спора в данных нет — оставь поля пустыми строками.
+9. `weekly_exercises` — 2–3 практических упражнения на основе реальных тем этой недели, результат которых можно положить в портфолио junior graphic designer (название, конкретное задание, инструменты, что получится для портфолио).
+10. `top_links` — 6–10 лучших ссылок строго из поля `URL:` исходных данных (title, url, why_important).
+11. `verified_images` — до 6 проверенных Image URL СТРОГО из поля `Image URL:` исходных данных (не придумывай и не меняй ни одного символа в URL; выбирай самые показательные для иллюстрации материалов).
 
 КРИТИЧЕСКИЕ ПРАВИЛА:
-- Никаких выдуманных ссылок, кейсов или Image URL — используй ТОЛЬКО то, что есть в исходном массиве.
-- Пиши на русском языке, конкретно, с опорой на реальные цитаты, споры на Reddit, советы с YouTube и новости индустрии.
+- Никаких выдуманных ссылок, фактов, цен или Image URL — используй ТОЛЬКО то, что есть в исходном массиве.
+- Если для какого-то раздела (например, `motion_and_video` или `blender_and_3d`) в исходных материалах нет реальных новостей или приёмов — верни пустой массив `[]`, ничего не выдумывай!
+- Пиши на русском языке, конкретно, с привязкой к задачам junior graphic designer и бизнес-целям (CTR, конверсия, читаемость, скорость работы).
 - Различай новости/факты и авторские колонки/мнения. Мнение одного автора подавай как мнение с указанием издания ('по мнению колумниста Creative Bloq…'), а не как тренд индустрии. Трендом называй только то, что подтверждают минимум 2 разных источника.
 
 ИСХОДНЫЙ МАССИВ ДАННЫХ:
@@ -1770,74 +1943,134 @@ YouTube-превью (высокий CTR), обложки, рекламные б
     dossier_schema = types.Schema(
         type=types.Type.OBJECT,
         required=[
-            "main_shift",
-            "visual_trends",
-            "anti_trends",
-            "tool_and_platform_updates",
-            "linkedin_cases",
+            "main_news",
+            "youtube_and_thumbnails",
+            "social_and_ads",
+            "ai_tools",
+            "adobe_figma_canva",
+            "motion_and_video",
+            "blender_and_3d",
+            "interview_case",
+            "weekly_exercises",
             "top_links",
             "verified_images",
         ],
         properties={
-            "main_shift": types.Schema(
-                type=types.Type.OBJECT,
-                required=["headline", "analysis", "supporting_urls"],
-                properties={
-                    "headline": types.Schema(type=types.Type.STRING),
-                    "analysis": types.Schema(type=types.Type.STRING),
-                    "supporting_urls": types.Schema(type=types.Type.ARRAY, items=types.Schema(type=types.Type.STRING)),
-                },
-            ),
-            "visual_trends": types.Schema(
+            "main_news": types.Schema(
                 type=types.Type.ARRAY,
                 items=types.Schema(
                     type=types.Type.OBJECT,
-                    required=["name", "summary", "mechanics", "application", "evidence_urls"],
+                    required=["headline", "summary", "why_important", "urls"],
                     properties={
-                        "name": types.Schema(type=types.Type.STRING),
+                        "headline": types.Schema(type=types.Type.STRING),
                         "summary": types.Schema(type=types.Type.STRING),
-                        "mechanics": types.Schema(type=types.Type.STRING),
-                        "application": types.Schema(type=types.Type.STRING),
-                        "evidence_urls": types.Schema(type=types.Type.ARRAY, items=types.Schema(type=types.Type.STRING)),
+                        "why_important": types.Schema(type=types.Type.STRING),
+                        "urls": types.Schema(type=types.Type.ARRAY, items=types.Schema(type=types.Type.STRING)),
                     },
                 ),
             ),
-            "anti_trends": types.Schema(
+            "youtube_and_thumbnails": types.Schema(
                 type=types.Type.ARRAY,
                 items=types.Schema(
                     type=types.Type.OBJECT,
-                    required=["name", "audience_fatigue", "alternative", "evidence_urls"],
+                    required=["topic", "summary", "application", "url"],
                     properties={
-                        "name": types.Schema(type=types.Type.STRING),
-                        "audience_fatigue": types.Schema(type=types.Type.STRING),
-                        "alternative": types.Schema(type=types.Type.STRING),
-                        "evidence_urls": types.Schema(type=types.Type.ARRAY, items=types.Schema(type=types.Type.STRING)),
+                        "topic": types.Schema(type=types.Type.STRING),
+                        "summary": types.Schema(type=types.Type.STRING),
+                        "application": types.Schema(type=types.Type.STRING),
+                        "url": types.Schema(type=types.Type.STRING),
                     },
                 ),
             ),
-            "tool_and_platform_updates": types.Schema(
+            "social_and_ads": types.Schema(
                 type=types.Type.ARRAY,
                 items=types.Schema(
                     type=types.Type.OBJECT,
-                    required=["tool", "update", "workflow_impact", "url"],
+                    required=["topic", "summary", "application", "url"],
+                    properties={
+                        "topic": types.Schema(type=types.Type.STRING),
+                        "summary": types.Schema(type=types.Type.STRING),
+                        "application": types.Schema(type=types.Type.STRING),
+                        "url": types.Schema(type=types.Type.STRING),
+                    },
+                ),
+            ),
+            "ai_tools": types.Schema(
+                type=types.Type.ARRAY,
+                items=types.Schema(
+                    type=types.Type.OBJECT,
+                    required=["tool", "what_is_new", "capabilities", "pricing_or_free", "worth_trying", "url"],
+                    properties={
+                        "tool": types.Schema(type=types.Type.STRING),
+                        "what_is_new": types.Schema(type=types.Type.STRING),
+                        "capabilities": types.Schema(type=types.Type.STRING),
+                        "pricing_or_free": types.Schema(type=types.Type.STRING),
+                        "worth_trying": types.Schema(type=types.Type.STRING),
+                        "url": types.Schema(type=types.Type.STRING),
+                    },
+                ),
+            ),
+            "adobe_figma_canva": types.Schema(
+                type=types.Type.ARRAY,
+                items=types.Schema(
+                    type=types.Type.OBJECT,
+                    required=["tool", "update", "workflow_speedup", "url"],
                     properties={
                         "tool": types.Schema(type=types.Type.STRING),
                         "update": types.Schema(type=types.Type.STRING),
-                        "workflow_impact": types.Schema(type=types.Type.STRING),
+                        "workflow_speedup": types.Schema(type=types.Type.STRING),
                         "url": types.Schema(type=types.Type.STRING),
                     },
                 ),
             ),
-            "linkedin_cases": types.Schema(
+            "motion_and_video": types.Schema(
                 type=types.Type.ARRAY,
                 items=types.Schema(
                     type=types.Type.OBJECT,
-                    required=["title", "context", "linkedin_angle", "url"],
+                    required=["topic", "summary", "application", "url"],
+                    properties={
+                        "topic": types.Schema(type=types.Type.STRING),
+                        "summary": types.Schema(type=types.Type.STRING),
+                        "application": types.Schema(type=types.Type.STRING),
+                        "url": types.Schema(type=types.Type.STRING),
+                    },
+                ),
+            ),
+            "blender_and_3d": types.Schema(
+                type=types.Type.ARRAY,
+                items=types.Schema(
+                    type=types.Type.OBJECT,
+                    required=["topic", "summary", "application", "url"],
+                    properties={
+                        "topic": types.Schema(type=types.Type.STRING),
+                        "summary": types.Schema(type=types.Type.STRING),
+                        "application": types.Schema(type=types.Type.STRING),
+                        "url": types.Schema(type=types.Type.STRING),
+                    },
+                ),
+            ),
+            "interview_case": types.Schema(
+                type=types.Type.OBJECT,
+                required=["title", "summary", "pros", "cons", "junior_take", "url"],
+                properties={
+                    "title": types.Schema(type=types.Type.STRING),
+                    "summary": types.Schema(type=types.Type.STRING),
+                    "pros": types.Schema(type=types.Type.ARRAY, items=types.Schema(type=types.Type.STRING)),
+                    "cons": types.Schema(type=types.Type.ARRAY, items=types.Schema(type=types.Type.STRING)),
+                    "junior_take": types.Schema(type=types.Type.STRING),
+                    "url": types.Schema(type=types.Type.STRING),
+                },
+            ),
+            "weekly_exercises": types.Schema(
+                type=types.Type.ARRAY,
+                items=types.Schema(
+                    type=types.Type.OBJECT,
+                    required=["title", "task", "tools", "portfolio_outcome"],
                     properties={
                         "title": types.Schema(type=types.Type.STRING),
-                        "context": types.Schema(type=types.Type.STRING),
-                        "linkedin_angle": types.Schema(type=types.Type.STRING),
-                        "url": types.Schema(type=types.Type.STRING),
+                        "task": types.Schema(type=types.Type.STRING),
+                        "tools": types.Schema(type=types.Type.STRING),
+                        "portfolio_outcome": types.Schema(type=types.Type.STRING),
                     },
                 ),
             ),
@@ -1881,7 +2114,7 @@ YouTube-превью (высокий CTR), обложки, рекламные б
         json_retries=2,
     )
 
-    # Strictly filter verified_images to only URLs present in collected data (up to 4)
+    # Strictly filter verified_images to only URLs present in collected data (up to 6)
     clean_images: list[dict[str, str]] = []
     seen_img: set[str] = set()
     for img in dossier.get("verified_images", []):
@@ -1895,7 +2128,7 @@ YouTube-превью (высокий CTR), обложки, рекламные б
                     "source_url": (img.get("source_url") or "").strip(),
                 }
             )
-        if len(clean_images) >= 4:
+        if len(clean_images) >= 6:
             break
     dossier["verified_images"] = clean_images
 
@@ -1908,10 +2141,13 @@ YouTube-превью (высокий CTR), обложки, рекламные б
         dossier["top_links"] = filtered_links[:10]
 
     logger.info(
-        "Pass 1 complete: %d trends, %d anti-trends, %d updates, %d verified images",
-        len(dossier.get("visual_trends", [])),
-        len(dossier.get("anti_trends", [])),
-        len(dossier.get("tool_and_platform_updates", [])),
+        "Pass 1 complete: %d main_news, %d social_ads, %d ai_tools, %d software, %d motion, %d blender, %d verified images",
+        len(dossier.get("main_news", [])),
+        len(dossier.get("social_and_ads", [])),
+        len(dossier.get("ai_tools", [])),
+        len(dossier.get("adobe_figma_canva", [])),
+        len(dossier.get("motion_and_video", [])),
+        len(dossier.get("blender_and_3d", [])),
         len(dossier.get("verified_images", [])),
     )
     return dossier
@@ -2485,8 +2721,20 @@ def main() -> None:
         logger.error("No items were collected from any source. Aborting.")
         sys.exit(1)
 
-    corpus_text, valid_urls, valid_image_urls = build_corpus_prompt(items)
     client = genai.Client(api_key=gemini_api_key)
+
+    # Relevance Filter (drop sponsored + keep Gemini score >= 6)
+    filtered_items, _ = filter_relevant_items(
+        client=client,
+        model=gemini_model,
+        items=items,
+        min_score=RELEVANCE_MIN_SCORE,
+    )
+    if not filtered_items:
+        logger.error("No items passed the relevance filter (score >= %d). Aborting.", RELEVANCE_MIN_SCORE)
+        sys.exit(1)
+
+    corpus_text, valid_urls, valid_image_urls = build_corpus_prompt(filtered_items)
 
     # Pass 1: Analytical Dossier
     dossier = run_pass1_dossier(
