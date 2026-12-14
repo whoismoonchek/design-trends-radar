@@ -60,6 +60,8 @@ ARTICLE_TIMEOUT = 15
 MAX_RSS_ITEMS_PER_FEED = 8
 MAX_GNEWS_ITEMS_PER_QUERY = 5
 MAX_YT_VIDEOS_PER_CHANNEL = 5
+MAX_YT_SEARCH_CALLS = 5
+MAX_YT_SEARCH_RESULTS = 10
 MAX_REDDIT_POSTS_PER_SUB = 6
 MAX_REDDIT_COMMENTS = 5
 MAX_ARTICLE_CHARS = 3500
@@ -114,17 +116,19 @@ class CollectionStats:
     google_news_ok: int = 0
     youtube_total: int = 0
     youtube_ok: int = 0
+    youtube_search_total: int = 0
+    youtube_search_ok: int = 0
     reddit_total: int = 0
     reddit_ok: int = 0
     items_count: int = 0
 
     @property
     def sources_ok(self) -> int:
-        return self.rss_ok + self.google_news_ok + self.youtube_ok + self.reddit_ok
+        return self.rss_ok + self.google_news_ok + self.youtube_ok + self.youtube_search_ok + self.reddit_ok
 
     @property
     def sources_total(self) -> int:
-        return self.rss_total + self.google_news_total + self.youtube_total + self.reddit_total
+        return self.rss_total + self.google_news_total + self.youtube_total + self.youtube_search_total + self.reddit_total
 
     def format_breakdown(self) -> str:
         parts: list[str] = []
@@ -134,6 +138,8 @@ class CollectionStats:
             parts.append(f"Google News: {self.google_news_ok}")
         if self.youtube_total > 0:
             parts.append(f"YouTube: {self.youtube_ok}")
+        if self.youtube_search_total > 0:
+            parts.append(f"YouTube Search: {self.youtube_search_ok}")
         if self.reddit_total > 0:
             parts.append(f"Reddit: {self.reddit_ok}")
         return ", ".join(parts)
@@ -550,10 +556,15 @@ def resolve_youtube_channel_id(handle: str) -> str | None:
         clean_handle = f"@{clean_handle}"
 
     url = f"https://www.youtube.com/{clean_handle}"
-    headers = dict(BROWSER_HEADERS)
-    headers["Cookie"] = "SOCS=CAESEwgDEgk2ODE4Mzg2OTQaAmVuIAEaBgiA_LyaBg"
+    session = requests.Session()
+    session.headers.update(BROWSER_HEADERS)
+    session.cookies.set(
+        "SOCS",
+        "CAISNQgDEitib3FfaWRlbnRpdHlmcm9udGVuZHVpc2VydmVyXzIwMjMwODI5LjA3X3AxGgJlbiADGgYIgJnPpwY",
+        domain=".youtube.com",
+    )
 
-    resp = requests.get(url, headers=headers, timeout=HTTP_TIMEOUT)
+    resp = session.get(url, timeout=HTTP_TIMEOUT)
     resp.raise_for_status()
     page = resp.text
 
@@ -681,6 +692,19 @@ def collect_youtube(
             thumbnail_url = extract_rss_entry_image(entry, link) or f"https://i.ytimg.com/vi/{video_id}/hqdefault.jpg"
             description = strip_html(entry.get("summary") or "")
 
+            views = 0
+            media_stats = entry.get("media_statistics")
+            if isinstance(media_stats, dict):
+                try:
+                    views = int(media_stats.get("views", 0) or 0)
+                except (TypeError, ValueError):
+                    views = 0
+            elif isinstance(media_stats, list) and media_stats and isinstance(media_stats[0], dict):
+                try:
+                    views = int(media_stats[0].get("views", 0) or 0)
+                except (TypeError, ValueError):
+                    views = 0
+
             transcript = ""
             try:
                 transcript = fetch_youtube_transcript(video_id)
@@ -713,11 +737,156 @@ def collect_youtube(
                     published_at=(pub_dt or datetime.now(timezone.utc)).strftime("%Y-%m-%d"),
                     text=combined_text,
                     image_url=thumbnail_url if is_valid_image_url(thumbnail_url) else None,
+                    extra={"video_id": video_id, "channel": label, "views": views},
                 )
             )
             collected_for_channel += 1
 
         logger.info("YouTube [%s]: collected %d recent videos", label, collected_for_channel)
+
+    return items
+
+
+def collect_youtube_search(
+    queries: list[str],
+    cutoff_dt: datetime,
+    api_key: str,
+    stats: CollectionStats,
+) -> list[ContentItem]:
+    items: list[ContentItem] = []
+    clean_queries = [q.strip() for q in queries if isinstance(q, str) and q.strip()]
+    if not clean_queries:
+        return items
+
+    if not api_key:
+        logger.warning("YOUTUBE_API_KEY is not set; skipping YouTube Data API search.")
+        return items
+
+    selected_queries = clean_queries[:MAX_YT_SEARCH_CALLS]
+    if len(clean_queries) > MAX_YT_SEARCH_CALLS:
+        logger.warning(
+            "Limiting YouTube search queries from %d to %d (API quota cap).",
+            len(clean_queries),
+            MAX_YT_SEARCH_CALLS,
+        )
+
+    stats.youtube_search_total = len(selected_queries)
+    published_after = cutoff_dt.strftime("%Y-%m-%dT%H:%M:%SZ")
+    seen_video_ids: set[str] = set()
+    search_calls = 0
+
+    for query in selected_queries:
+        if search_calls >= MAX_YT_SEARCH_CALLS:
+            break
+
+        logger.info("Searching YouTube Data API: %r", query)
+        search_calls += 1
+        try:
+            search_resp = requests.get(
+                "https://www.googleapis.com/youtube/v3/search",
+                params={
+                    "part": "snippet",
+                    "q": query,
+                    "type": "video",
+                    "publishedAfter": published_after,
+                    "order": "viewCount",
+                    "maxResults": MAX_YT_SEARCH_RESULTS,
+                    "key": api_key,
+                },
+                timeout=HTTP_TIMEOUT,
+            )
+            search_resp.raise_for_status()
+            search_data = search_resp.json()
+        except Exception as exc:
+            logger.warning("YouTube search.list failed [%s]: %s", query, exc)
+            continue
+
+        video_ids: list[str] = []
+        for entry in search_data.get("items", []):
+            vid = (entry.get("id") or {}).get("videoId")
+            if vid and vid not in seen_video_ids:
+                video_ids.append(vid)
+
+        if not video_ids:
+            stats.youtube_search_ok += 1
+            logger.info("YouTube Search [%s]: 0 new videos found", query)
+            continue
+
+        try:
+            videos_resp = requests.get(
+                "https://www.googleapis.com/youtube/v3/videos",
+                params={
+                    "part": "snippet,statistics",
+                    "id": ",".join(video_ids),
+                    "key": api_key,
+                },
+                timeout=HTTP_TIMEOUT,
+            )
+            videos_resp.raise_for_status()
+            videos_data = videos_resp.json()
+        except Exception as exc:
+            logger.warning("YouTube videos.list failed [%s]: %s", query, exc)
+            continue
+
+        stats.youtube_search_ok += 1
+        collected_for_query = 0
+
+        for video in videos_data.get("items", []):
+            vid = video.get("id")
+            if not vid or vid in seen_video_ids:
+                continue
+            seen_video_ids.add(vid)
+
+            snippet = video.get("snippet") or {}
+            statistics = video.get("statistics") or {}
+            title = clean_whitespace(snippet.get("title", "Без названия"))
+            channel = clean_whitespace(snippet.get("channelTitle", "Unknown channel"))
+            description = clean_whitespace(snippet.get("description", ""))
+            published_raw = snippet.get("publishedAt", "")
+            pub_date = published_raw[:10] if len(published_raw) >= 10 else datetime.now(timezone.utc).strftime("%Y-%m-%d")
+
+            try:
+                views = int(statistics.get("viewCount", 0) or 0)
+            except (TypeError, ValueError):
+                views = 0
+
+            thumbs = snippet.get("thumbnails") or {}
+            thumb_url = (
+                (thumbs.get("maxres") or {}).get("url")
+                or (thumbs.get("high") or {}).get("url")
+                or (thumbs.get("standard") or {}).get("url")
+                or (thumbs.get("medium") or {}).get("url")
+                or f"https://i.ytimg.com/vi/{vid}/hqdefault.jpg"
+            )
+            video_url = f"https://www.youtube.com/watch?v={vid}"
+
+            text_parts = [
+                f"Канал: {channel}",
+                f"Просмотры: {views:,}",
+            ]
+            if description:
+                text_parts.append(f"Описание: {truncate_text(description, 1500)}")
+
+            items.append(
+                ContentItem(
+                    source_type="youtube_search",
+                    source_name=f"YouTube Search ({channel})",
+                    title=title,
+                    url=video_url,
+                    published_at=pub_date,
+                    text="\n".join(text_parts),
+                    image_url=thumb_url if is_valid_image_url(thumb_url) else None,
+                    extra={
+                        "query": query,
+                        "channel": channel,
+                        "views": views,
+                        "video_id": vid,
+                    },
+                )
+            )
+            collected_for_query += 1
+
+        logger.info("YouTube Search [%s]: collected %d videos", query, collected_for_query)
 
     return items
 
@@ -1727,6 +1896,7 @@ def main() -> None:
     telegram_bot_token = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
     telegram_chat_id = os.getenv("TELEGRAM_CHAT_ID", "").strip()
     telegraph_access_token = os.getenv("TELEGRAPH_ACCESS_TOKEN", "").strip()
+    youtube_api_key = os.getenv("YOUTUBE_API_KEY", "").strip()
     days_back = int(os.getenv("DAYS_BACK", "7").strip() or "7")
 
     missing = [
@@ -1765,6 +1935,7 @@ def main() -> None:
     items.extend(collect_rss(sources.get("rss", []), cutoff_dt, stats))
     items.extend(collect_google_news(sources.get("news_queries", []), cutoff_dt, days_back, stats))
     items.extend(collect_youtube(sources.get("youtube", []), cutoff_dt, stats))
+    items.extend(collect_youtube_search(sources.get("youtube_search", []), cutoff_dt, youtube_api_key, stats))
     items.extend(collect_reddit(sources.get("reddit", []), cutoff_dt, stats))
 
     stats.items_count = len(items)
