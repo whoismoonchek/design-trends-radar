@@ -1,0 +1,2215 @@
+{
+  "attribution": "Image size data by CropDen (https://cropden.com), CC BY 4.0",
+  "groups": [
+    {
+      "formats": [
+        "JPG",
+        "PNG",
+        "HEIC"
+      ],
+      "id": "instagram-post",
+      "name": {
+        "en": "Instagram post",
+        "zh": "Instagram 帖子"
+      },
+      "platform": "Instagram",
+      "sizes": [
+        {
+          "exact": true,
+          "height": 1440,
+          "id": "instagram-post/portrait-34",
+          "minHeight": 427,
+          "minWidth": 320,
+          "name": {
+            "en": "3:4 portrait post",
+            "zh": "3:4 竖版帖子"
+          },
+          "note": {
+            "en": "Tallest feed shape and the grid tile shape: shown in full in both",
+            "zh": "信息流支持的最高比例，也是网格格子的比例：两处都完整显示"
+          },
+          "ratio": "3:4",
+          "recommended": true,
+          "width": 1080
+        },
+        {
+          "exact": true,
+          "height": 1350,
+          "id": "instagram-post/portrait",
+          "minHeight": 400,
+          "minWidth": 320,
+          "name": {
+            "en": "4:5 post",
+            "zh": "4:5 帖子"
+          },
+          "note": {
+            "en": "The classic portrait size; the 3:4 grid trims ~34 px per side",
+            "zh": "最常用的竖版尺寸；3:4 网格每侧裁掉约 34 px"
+          },
+          "ratio": "4:5",
+          "width": 1080,
+          "zones": [
+            {
+              "height": 1350,
+              "label": {
+                "en": "Profile grid crop (3:4)",
+                "zh": "主页网格裁切（3:4）"
+              },
+              "type": "crop-preview",
+              "width": 1012,
+              "x": 34,
+              "y": 0
+            }
+          ]
+        },
+        {
+          "exact": true,
+          "height": 1080,
+          "id": "instagram-post/square",
+          "minHeight": 320,
+          "minWidth": 320,
+          "name": {
+            "en": "Square post",
+            "zh": "方形帖子"
+          },
+          "note": {
+            "en": "The 3:4 grid shows only the middle 810 px",
+            "zh": "3:4 网格只显示中间 810 px"
+          },
+          "ratio": "1:1",
+          "width": 1080,
+          "zones": [
+            {
+              "height": 1080,
+              "label": {
+                "en": "Profile grid crop (3:4)",
+                "zh": "主页网格裁切（3:4）"
+              },
+              "type": "crop-preview",
+              "width": 810,
+              "x": 135,
+              "y": 0
+            }
+          ]
+        },
+        {
+          "exact": true,
+          "height": 566,
+          "id": "instagram-post/landscape",
+          "minHeight": 168,
+          "minWidth": 320,
+          "name": {
+            "en": "Landscape post",
+            "zh": "横版帖子"
+          },
+          "note": {
+            "en": "Smallest in the feed; heavily cropped on the grid",
+            "zh": "在信息流里最小，网格上被大幅裁切"
+          },
+          "ratio": "1.91:1",
+          "width": 1080,
+          "zones": [
+            {
+              "height": 566,
+              "label": {
+                "en": "Profile grid crop (3:4)",
+                "zh": "主页网格裁切（3:4）"
+              },
+              "type": "crop-preview",
+              "width": 424,
+              "x": 328,
+              "y": 0
+            }
+          ]
+        }
+      ],
+      "url": "https://cropden.com/resize/instagram-post",
+      "verified": "2026-10"
+    },
+    {
+      "facts": [
+        {
+          "label": {
+            "en": "Video per story card",
+            "zh": "每张快拍视频时长"
+          },
+          "value": {
+            "en": "Up to 60 seconds",
+            "zh": "最长 60 秒"
+          }
+        },
+        {
+          "label": {
+            "en": "Stays up for",
+            "zh": "展示时长"
+          },
+          "value": {
+            "en": "24 hours (or keep it in a Highlight)",
+            "zh": "24 小时（可收进精选快拍）"
+          }
+        }
+      ],
+      "formats": [
+        "JPG",
+        "PNG",
+        "MP4",
+        "MOV"
+      ],
+      "id": "instagram-story",
+      "name": {
+        "en": "Instagram story",
+        "zh": "Instagram 快拍"
+      },
+      "platform": "Instagram",
+      "sizes": [
+        {
+          "exact": true,
+          "height": 1920,
+          "id": "instagram-story/story",
+          "minHeight": 1067,
+          "minWidth": 600,
+          "name": {
+            "en": "Story",
+            "zh": "快拍"
+          },
+          "note": {
+            "en": "Keep text out of the top 250 px and bottom 340 px",
+            "zh": "文字避开顶部 250 px 和底部 340 px"
+          },
+          "ratio": "9:16",
+          "recommended": true,
+          "width": 1080,
+          "zones": [
+            {
+              "height": 250,
+              "label": {
+                "en": "Profile & progress bar",
+                "zh": "头像和进度条"
+              },
+              "measured": true,
+              "type": "ui-overlay",
+              "width": 1080,
+              "x": 0,
+              "y": 0
+            },
+            {
+              "height": 340,
+              "label": {
+                "en": "Reply bar & stickers",
+                "zh": "回复栏和贴纸"
+              },
+              "measured": true,
+              "type": "ui-overlay",
+              "width": 1080,
+              "x": 0,
+              "y": 1580
+            }
+          ]
+        },
+        {
+          "exact": true,
+          "height": 1920,
+          "id": "instagram-story/reel-cover",
+          "name": {
+            "en": "Reel cover",
+            "zh": "Reels 封面"
+          },
+          "note": {
+            "en": "The profile grid shows only the middle 1080 × 1440",
+            "zh": "主页网格只显示中间 1080 × 1440"
+          },
+          "ratio": "9:16",
+          "width": 1080,
+          "zones": [
+            {
+              "height": 1440,
+              "label": {
+                "en": "Profile grid crop (3:4)",
+                "zh": "主页网格裁切（3:4）"
+              },
+              "type": "crop-preview",
+              "width": 1080,
+              "x": 0,
+              "y": 240
+            }
+          ]
+        },
+        {
+          "circle": true,
+          "exact": true,
+          "height": 1080,
+          "id": "instagram-story/highlight",
+          "name": {
+            "en": "Highlight cover",
+            "zh": "精选快拍封面"
+          },
+          "note": {
+            "en": "Shown as a small circle; keep the icon in the middle",
+            "zh": "显示为小圆形，图标放在正中"
+          },
+          "ratio": "1:1",
+          "width": 1080
+        }
+      ],
+      "url": "https://cropden.com/resize/instagram-story",
+      "verified": "2026-10"
+    },
+    {
+      "facts": [
+        {
+          "label": {
+            "en": "Shown as",
+            "zh": "显示形状"
+          },
+          "value": {
+            "en": "A circle; the corners are cut off",
+            "zh": "圆形，四个角会被切掉"
+          }
+        },
+        {
+          "label": {
+            "en": "Circle on your profile",
+            "zh": "主页上的圆形大小"
+          },
+          "value": {
+            "en": "About 110 px (phone), 150 px (computer)",
+            "zh": "手机约 110 px，电脑约 150 px"
+          }
+        }
+      ],
+      "formats": [
+        "JPG",
+        "PNG",
+        "HEIC"
+      ],
+      "id": "instagram-profile",
+      "name": {
+        "en": "Instagram profile picture",
+        "zh": "Instagram 头像"
+      },
+      "platform": "Instagram",
+      "sizes": [
+        {
+          "circle": true,
+          "exact": true,
+          "height": 320,
+          "id": "instagram-profile/profile",
+          "minHeight": 110,
+          "minWidth": 110,
+          "name": {
+            "en": "Profile picture",
+            "zh": "头像"
+          },
+          "note": {
+            "en": "The size Instagram serves; bigger uploads are scaled down",
+            "zh": "Instagram 实际展示的尺寸；传更大的图会被缩小"
+          },
+          "ratio": "1:1",
+          "recommended": true,
+          "width": 320
+        },
+        {
+          "circle": true,
+          "exact": true,
+          "height": 1080,
+          "id": "instagram-profile/profile-large",
+          "minHeight": 320,
+          "minWidth": 320,
+          "name": {
+            "en": "Large square",
+            "zh": "大尺寸方图"
+          },
+          "note": {
+            "en": "Same circle with more pixels, to reuse on other platforms",
+            "zh": "同样的圆形，像素更多，方便拿去其他平台用"
+          },
+          "ratio": "1:1",
+          "width": 1080
+        }
+      ],
+      "url": "https://cropden.com/resize/instagram-profile",
+      "verified": "2026-10"
+    },
+    {
+      "facts": [
+        {
+          "label": {
+            "en": "Minimum upload",
+            "zh": "最小上传尺寸"
+          },
+          "value": {
+            "en": "2048 × 1152 px",
+            "zh": "2048 × 1152 px"
+          }
+        },
+        {
+          "label": {
+            "en": "Max file size",
+            "zh": "文件大小上限"
+          },
+          "value": {
+            "en": "6 MB",
+            "zh": "6 MB"
+          }
+        }
+      ],
+      "formats": [
+        "JPG",
+        "PNG",
+        "GIF (static)",
+        "BMP"
+      ],
+      "id": "youtube-banner",
+      "name": {
+        "en": "YouTube banner",
+        "zh": "YouTube 横幅"
+      },
+      "platform": "YouTube",
+      "sizes": [
+        {
+          "exact": true,
+          "height": 1440,
+          "id": "youtube-banner/banner",
+          "maxBytes": 6000000,
+          "minHeight": 1152,
+          "minWidth": 2048,
+          "name": {
+            "en": "Channel banner",
+            "zh": "频道横幅"
+          },
+          "note": {
+            "en": "TVs show it all; phones show only the 1546 × 423 middle",
+            "zh": "电视显示全图；手机只显示中间 1546 × 423"
+          },
+          "ratio": "16:9",
+          "recommended": true,
+          "width": 2560,
+          "zones": [
+            {
+              "height": 423,
+              "label": {
+                "en": "Desktop",
+                "zh": "电脑端"
+              },
+              "type": "crop-preview",
+              "width": 2560,
+              "x": 0,
+              "y": 508
+            },
+            {
+              "height": 423,
+              "label": {
+                "en": "Tablet",
+                "zh": "平板"
+              },
+              "type": "crop-preview",
+              "width": 1855,
+              "x": 352,
+              "y": 508
+            },
+            {
+              "height": 423,
+              "label": {
+                "en": "Safe area · every device",
+                "zh": "安全区 · 所有设备"
+              },
+              "type": "safe-area",
+              "width": 1546,
+              "x": 507,
+              "y": 508
+            }
+          ]
+        },
+        {
+          "circle": true,
+          "exact": true,
+          "height": 800,
+          "id": "youtube-banner/profile",
+          "maxBytes": 4000000,
+          "minHeight": 98,
+          "minWidth": 98,
+          "name": {
+            "en": "Profile picture",
+            "zh": "头像"
+          },
+          "note": {
+            "en": "Displayed as a circle",
+            "zh": "显示为圆形"
+          },
+          "ratio": "1:1",
+          "width": 800
+        }
+      ],
+      "url": "https://cropden.com/resize/youtube-banner",
+      "verified": "2026-10"
+    },
+    {
+      "facts": [
+        {
+          "label": {
+            "en": "Max file size",
+            "zh": "文件大小上限"
+          },
+          "value": {
+            "en": "2 MB (phone app) · 50 MB (computer)",
+            "zh": "2 MB（手机 App）· 50 MB（电脑）"
+          }
+        },
+        {
+          "label": {
+            "en": "Custom thumbnails need",
+            "zh": "自定义缩略图要求"
+          },
+          "value": {
+            "en": "A verified account",
+            "zh": "账号已验证"
+          }
+        }
+      ],
+      "formats": [
+        "JPG",
+        "PNG"
+      ],
+      "id": "youtube-thumbnail",
+      "name": {
+        "en": "YouTube thumbnail",
+        "zh": "YouTube 缩略图"
+      },
+      "platform": "YouTube",
+      "sizes": [
+        {
+          "exact": true,
+          "height": 2160,
+          "id": "youtube-thumbnail/thumbnail",
+          "maxBytes": 50000000,
+          "minHeight": 360,
+          "minWidth": 640,
+          "name": {
+            "en": "Video thumbnail (4K)",
+            "zh": "视频缩略图（4K）"
+          },
+          "note": {
+            "en": "YouTube's recommended size; upload it from a computer",
+            "zh": "YouTube 推荐尺寸；用电脑上传"
+          },
+          "ratio": "16:9",
+          "recommended": true,
+          "width": 3840,
+          "zones": [
+            {
+              "height": 192,
+              "label": {
+                "en": "Duration badge",
+                "zh": "时长角标"
+              },
+              "measured": true,
+              "type": "ui-overlay",
+              "width": 510,
+              "x": 3270,
+              "y": 1920
+            }
+          ]
+        },
+        {
+          "exact": true,
+          "height": 720,
+          "id": "youtube-thumbnail/thumbnail-mobile",
+          "maxBytes": 2000000,
+          "minHeight": 360,
+          "minWidth": 640,
+          "name": {
+            "en": "Thumbnail (phone upload)",
+            "zh": "缩略图（手机上传）"
+          },
+          "note": {
+            "en": "The classic size, kept under the 2 MB app limit",
+            "zh": "经典尺寸，控制在 App 上传的 2 MB 上限以内"
+          },
+          "ratio": "16:9",
+          "width": 1280,
+          "zones": [
+            {
+              "height": 64,
+              "label": {
+                "en": "Duration badge",
+                "zh": "时长角标"
+              },
+              "measured": true,
+              "type": "ui-overlay",
+              "width": 170,
+              "x": 1090,
+              "y": 640
+            }
+          ]
+        },
+        {
+          "exact": true,
+          "height": 3840,
+          "id": "youtube-thumbnail/shorts",
+          "maxBytes": 50000000,
+          "name": {
+            "en": "Shorts thumbnail",
+            "zh": "Shorts 缩略图"
+          },
+          "note": {
+            "en": "Vertical 9:16; added in YouTube Studio on a computer",
+            "zh": "竖版 9:16；只能在电脑版 YouTube 工作室添加"
+          },
+          "ratio": "9:16",
+          "width": 2160,
+          "zones": [
+            {
+              "height": 960,
+              "label": {
+                "en": "Title on the Shorts shelf",
+                "zh": "Shorts 栏里的标题"
+              },
+              "measured": true,
+              "type": "ui-overlay",
+              "width": 2160,
+              "x": 0,
+              "y": 2880
+            }
+          ]
+        }
+      ],
+      "url": "https://cropden.com/resize/youtube-thumbnail",
+      "verified": "2026-10"
+    },
+    {
+      "facts": [
+        {
+          "label": {
+            "en": "Length",
+            "zh": "时长"
+          },
+          "value": {
+            "en": "Up to 3 minutes",
+            "zh": "最长 3 分钟"
+          }
+        },
+        {
+          "label": {
+            "en": "Counts as a Short if",
+            "zh": "算作 Shorts 的条件"
+          },
+          "value": {
+            "en": "Vertical or square, 3 minutes or less",
+            "zh": "竖版或方形，且不超过 3 分钟"
+          }
+        },
+        {
+          "label": {
+            "en": "Resolution",
+            "zh": "分辨率"
+          },
+          "value": {
+            "en": "Up to 1080p",
+            "zh": "最高 1080p"
+          }
+        }
+      ],
+      "formats": [
+        "MP4",
+        "MOV",
+        "WebM"
+      ],
+      "id": "youtube-shorts",
+      "name": {
+        "en": "YouTube Shorts",
+        "zh": "YouTube Shorts"
+      },
+      "platform": "YouTube",
+      "sizes": [
+        {
+          "exact": true,
+          "height": 1920,
+          "id": "youtube-shorts/video",
+          "name": {
+            "en": "Short (9:16)",
+            "zh": "Shorts（9:16）"
+          },
+          "note": {
+            "en": "Full screen; keep text out of the bottom 340 px and right edge",
+            "zh": "全屏显示；文字避开底部 340 px 和右侧按钮"
+          },
+          "ratio": "9:16",
+          "recommended": true,
+          "width": 1080,
+          "zones": [
+            {
+              "height": 120,
+              "label": {
+                "en": "Search & menu",
+                "zh": "搜索和菜单"
+              },
+              "measured": true,
+              "type": "ui-overlay",
+              "width": 1080,
+              "x": 0,
+              "y": 0
+            },
+            {
+              "height": 620,
+              "label": {
+                "en": "Like, comment, share",
+                "zh": "点赞、评论、分享"
+              },
+              "measured": true,
+              "type": "ui-overlay",
+              "width": 150,
+              "x": 930,
+              "y": 960
+            },
+            {
+              "height": 340,
+              "label": {
+                "en": "Channel, Subscribe & title",
+                "zh": "频道、订阅和标题"
+              },
+              "measured": true,
+              "type": "ui-overlay",
+              "width": 1080,
+              "x": 0,
+              "y": 1580
+            }
+          ]
+        },
+        {
+          "exact": true,
+          "height": 1080,
+          "id": "youtube-shorts/square",
+          "name": {
+            "en": "Square Short",
+            "zh": "方形 Shorts"
+          },
+          "note": {
+            "en": "Still a Short; plays with bars above and below",
+            "zh": "仍算 Shorts；播放时上下留黑边"
+          },
+          "ratio": "1:1",
+          "width": 1080
+        }
+      ],
+      "url": "https://cropden.com/resize/youtube-shorts",
+      "verified": "2026-10"
+    },
+    {
+      "facts": [
+        {
+          "label": {
+            "en": "Shown on computers",
+            "zh": "电脑端显示"
+          },
+          "value": {
+            "en": "820 × 312 px",
+            "zh": "820 × 312 px"
+          }
+        },
+        {
+          "label": {
+            "en": "Shown on phones",
+            "zh": "手机端显示"
+          },
+          "value": {
+            "en": "640 × 360 px (16:9 crop)",
+            "zh": "640 × 360 px（16:9 裁切）"
+          }
+        },
+        {
+          "label": {
+            "en": "Minimum",
+            "zh": "最小尺寸"
+          },
+          "value": {
+            "en": "400 × 150 px",
+            "zh": "400 × 150 px"
+          }
+        }
+      ],
+      "formats": [
+        "JPG",
+        "PNG"
+      ],
+      "id": "facebook-cover",
+      "name": {
+        "en": "Facebook cover photo",
+        "zh": "Facebook 封面照片"
+      },
+      "platform": "Facebook",
+      "sizes": [
+        {
+          "exact": true,
+          "height": 315,
+          "id": "facebook-cover/cover",
+          "minHeight": 150,
+          "minWidth": 400,
+          "name": {
+            "en": "Cover photo",
+            "zh": "封面照片"
+          },
+          "note": {
+            "en": "Phones crop the sides to the middle 560 px",
+            "zh": "手机端会裁掉两侧，只留中间 560 px"
+          },
+          "ratio": "2.70:1",
+          "recommended": true,
+          "width": 851,
+          "zones": [
+            {
+              "height": 315,
+              "label": {
+                "en": "Visible on phones",
+                "zh": "手机端可见区域"
+              },
+              "type": "safe-area",
+              "width": 560,
+              "x": 146,
+              "y": 0
+            }
+          ]
+        },
+        {
+          "exact": true,
+          "height": 630,
+          "id": "facebook-cover/cover-hd",
+          "name": {
+            "en": "Cover photo (2× sharp)",
+            "zh": "封面照片（2 倍清晰）"
+          },
+          "note": {
+            "en": "Same shape at double resolution for retina screens",
+            "zh": "同样比例、两倍分辨率，适合高清屏"
+          },
+          "ratio": "2.70:1",
+          "width": 1702,
+          "zones": [
+            {
+              "height": 630,
+              "label": {
+                "en": "Visible on phones",
+                "zh": "手机端可见区域"
+              },
+              "type": "safe-area",
+              "width": 1120,
+              "x": 291,
+              "y": 0
+            }
+          ]
+        },
+        {
+          "circle": true,
+          "exact": true,
+          "height": 720,
+          "id": "facebook-cover/profile",
+          "minHeight": 320,
+          "minWidth": 320,
+          "name": {
+            "en": "Profile picture",
+            "zh": "头像"
+          },
+          "note": {
+            "en": "At least 320 × 320; shown as a circle",
+            "zh": "至少 320 × 320，显示为圆形"
+          },
+          "ratio": "1:1",
+          "width": 720
+        }
+      ],
+      "url": "https://cropden.com/resize/facebook-cover",
+      "verified": "2026-10"
+    },
+    {
+      "facts": [
+        {
+          "label": {
+            "en": "Max file size",
+            "zh": "文件大小上限"
+          },
+          "value": {
+            "en": "10 MB",
+            "zh": "10 MB"
+          }
+        },
+        {
+          "label": {
+            "en": "Profile banner needs",
+            "zh": "个人横幅要求"
+          },
+          "value": {
+            "en": "Nitro",
+            "zh": "Nitro 会员"
+          }
+        },
+        {
+          "label": {
+            "en": "Server banner needs",
+            "zh": "服务器横幅要求"
+          },
+          "value": {
+            "en": "Boost level 2",
+            "zh": "服务器助力 2 级"
+          }
+        }
+      ],
+      "formats": [
+        "PNG",
+        "JPG",
+        "GIF (Nitro)",
+        "WebP"
+      ],
+      "id": "discord-banner",
+      "name": {
+        "en": "Discord banner",
+        "zh": "Discord 横幅"
+      },
+      "platform": "Discord",
+      "sizes": [
+        {
+          "exact": true,
+          "height": 240,
+          "id": "discord-banner/profile-banner",
+          "maxBytes": 10000000,
+          "minHeight": 240,
+          "minWidth": 600,
+          "name": {
+            "en": "Profile banner",
+            "zh": "个人资料横幅"
+          },
+          "note": {
+            "en": "Your avatar covers the bottom-left corner",
+            "zh": "头像会盖住左下角"
+          },
+          "ratio": "5:2",
+          "recommended": true,
+          "width": 600,
+          "zones": [
+            {
+              "height": 162,
+              "label": {
+                "en": "Avatar overlaps",
+                "zh": "头像遮挡"
+              },
+              "measured": true,
+              "shape": "circle",
+              "type": "ui-overlay",
+              "width": 162,
+              "x": 28,
+              "y": 134
+            }
+          ]
+        },
+        {
+          "exact": true,
+          "height": 540,
+          "id": "discord-banner/server-banner",
+          "maxBytes": 10000000,
+          "minHeight": 540,
+          "minWidth": 960,
+          "name": {
+            "en": "Server banner",
+            "zh": "服务器横幅"
+          },
+          "note": {
+            "en": "Shown above the channel list; keep the top 48 px plain",
+            "zh": "显示在频道列表上方；顶部 48 px 保持简洁"
+          },
+          "ratio": "16:9",
+          "width": 960,
+          "zones": [
+            {
+              "height": 48,
+              "label": {
+                "en": "Server name",
+                "zh": "服务器名称"
+              },
+              "measured": true,
+              "type": "ui-overlay",
+              "width": 960,
+              "x": 0,
+              "y": 0
+            }
+          ]
+        },
+        {
+          "circle": true,
+          "exact": true,
+          "height": 512,
+          "id": "discord-banner/avatar",
+          "minHeight": 128,
+          "minWidth": 128,
+          "name": {
+            "en": "Avatar / server icon",
+            "zh": "头像 / 服务器图标"
+          },
+          "note": {
+            "en": "Minimum 128 × 128",
+            "zh": "最小 128 × 128"
+          },
+          "ratio": "1:1",
+          "width": 512
+        },
+        {
+          "exact": true,
+          "height": 1080,
+          "id": "discord-banner/invite",
+          "maxBytes": 10000000,
+          "name": {
+            "en": "Invite background",
+            "zh": "邀请页背景"
+          },
+          "note": {
+            "en": "Unlocks at boost level 1",
+            "zh": "服务器助力 1 级解锁"
+          },
+          "ratio": "16:9",
+          "width": 1920
+        }
+      ],
+      "url": "https://cropden.com/resize/discord-banner",
+      "verified": "2026-10"
+    },
+    {
+      "facts": [
+        {
+          "label": {
+            "en": "Emoji name",
+            "zh": "表情名称"
+          },
+          "value": {
+            "en": "2+ characters: letters, numbers, _",
+            "zh": "至少 2 个字符：字母、数字、下划线"
+          }
+        },
+        {
+          "label": {
+            "en": "Emoji slots per server",
+            "zh": "每个服务器的表情位"
+          },
+          "value": {
+            "en": "50, rising to 100 / 150 / 250 with boosts",
+            "zh": "50 个，服务器助力后升到 100 / 150 / 250"
+          }
+        }
+      ],
+      "formats": [
+        "PNG",
+        "JPG",
+        "GIF",
+        "WebP"
+      ],
+      "id": "discord-emoji",
+      "name": {
+        "en": "Discord emoji",
+        "zh": "Discord 表情"
+      },
+      "platform": "Discord",
+      "sizes": [
+        {
+          "exact": true,
+          "height": 128,
+          "id": "discord-emoji/emoji",
+          "maxBytes": 256000,
+          "name": {
+            "en": "Custom emoji",
+            "zh": "自定义表情"
+          },
+          "note": {
+            "en": "Shown at about 22 px in a message, 48 px when sent alone",
+            "zh": "消息里约 22 px，单独发送时约 48 px"
+          },
+          "ratio": "1:1",
+          "recommended": true,
+          "width": 128
+        },
+        {
+          "exact": true,
+          "height": 320,
+          "id": "discord-emoji/sticker",
+          "maxBytes": 512000,
+          "name": {
+            "en": "Sticker",
+            "zh": "贴纸"
+          },
+          "note": {
+            "en": "PNG, APNG or GIF, under 512 KB",
+            "zh": "PNG、APNG 或 GIF，512 KB 以内"
+          },
+          "ratio": "1:1",
+          "width": 320
+        },
+        {
+          "exact": true,
+          "height": 64,
+          "id": "discord-emoji/role-icon",
+          "maxBytes": 256000,
+          "name": {
+            "en": "Role icon",
+            "zh": "身份组图标"
+          },
+          "note": {
+            "en": "Shown next to member names; needs Boost level 2",
+            "zh": "显示在成员名字旁；需要服务器助力 2 级"
+          },
+          "ratio": "1:1",
+          "width": 64
+        }
+      ],
+      "url": "https://cropden.com/resize/discord-emoji",
+      "verified": "2026-10"
+    },
+    {
+      "facts": [
+        {
+          "label": {
+            "en": "Max file size",
+            "zh": "文件大小上限"
+          },
+          "value": {
+            "en": "8 MB",
+            "zh": "8 MB"
+          }
+        }
+      ],
+      "formats": [
+        "JPG",
+        "PNG"
+      ],
+      "id": "linkedin-banner",
+      "name": {
+        "en": "LinkedIn banner",
+        "zh": "LinkedIn 横幅"
+      },
+      "platform": "LinkedIn",
+      "sizes": [
+        {
+          "exact": true,
+          "height": 396,
+          "id": "linkedin-banner/profile-banner",
+          "maxBytes": 8000000,
+          "name": {
+            "en": "Profile background",
+            "zh": "个人主页背景图"
+          },
+          "note": {
+            "en": "Your photo overlaps the lower left; put text on the right",
+            "zh": "头像压在左下方；文字放右侧更稳"
+          },
+          "ratio": "4:1",
+          "recommended": true,
+          "width": 1584,
+          "zones": [
+            {
+              "height": 300,
+              "label": {
+                "en": "Profile photo (desktop)",
+                "zh": "头像（电脑端）"
+              },
+              "measured": true,
+              "shape": "circle",
+              "type": "ui-overlay",
+              "width": 300,
+              "x": 48,
+              "y": 196
+            }
+          ]
+        },
+        {
+          "exact": true,
+          "height": 191,
+          "id": "linkedin-banner/company-cover",
+          "maxBytes": 8000000,
+          "name": {
+            "en": "Company page cover",
+            "zh": "公司主页封面"
+          },
+          "note": {
+            "en": "A different, thinner shape than the personal banner",
+            "zh": "比个人横幅更扁，不能混用"
+          },
+          "ratio": "5.91:1",
+          "width": 1128
+        },
+        {
+          "circle": true,
+          "exact": true,
+          "height": 400,
+          "id": "linkedin-banner/profile-photo",
+          "maxBytes": 8000000,
+          "name": {
+            "en": "Profile photo",
+            "zh": "头像"
+          },
+          "note": {
+            "en": "Shown as a circle",
+            "zh": "显示为圆形"
+          },
+          "ratio": "1:1",
+          "width": 400
+        },
+        {
+          "exact": true,
+          "height": 627,
+          "id": "linkedin-banner/post",
+          "name": {
+            "en": "Feed image",
+            "zh": "动态配图"
+          },
+          "note": {
+            "en": "Link-preview shape; shows uncropped in the feed",
+            "zh": "链接预览比例，在动态中完整显示"
+          },
+          "ratio": "1.91:1",
+          "width": 1200
+        }
+      ],
+      "url": "https://cropden.com/resize/linkedin-banner",
+      "verified": "2026-10"
+    },
+    {
+      "facts": [
+        {
+          "label": {
+            "en": "File size",
+            "zh": "文件大小"
+          },
+          "value": {
+            "en": "Kept under 2 MB (fits every limit X has used)",
+            "zh": "控制在 2 MB 内（满足 X 用过的所有上限）"
+          }
+        }
+      ],
+      "formats": [
+        "JPG",
+        "PNG",
+        "GIF (static)"
+      ],
+      "id": "twitter-header",
+      "name": {
+        "en": "Twitter (X) header",
+        "zh": "Twitter（X）头图"
+      },
+      "platform": "X (Twitter)",
+      "sizes": [
+        {
+          "exact": true,
+          "height": 500,
+          "id": "twitter-header/header",
+          "maxBytes": 2000000,
+          "name": {
+            "en": "Header photo",
+            "zh": "头图"
+          },
+          "note": {
+            "en": "Up to ~60 px can be cut top and bottom; the photo covers the lower left",
+            "zh": "上下各可能被裁掉约 60 px；头像压在左下角"
+          },
+          "ratio": "3:1",
+          "recommended": true,
+          "width": 1500,
+          "zones": [
+            {
+              "height": 380,
+              "label": {
+                "en": "Visible on every screen",
+                "zh": "所有屏幕都可见"
+              },
+              "measured": true,
+              "type": "safe-area",
+              "width": 1500,
+              "x": 0,
+              "y": 60
+            },
+            {
+              "height": 334,
+              "label": {
+                "en": "Profile photo",
+                "zh": "头像"
+              },
+              "measured": true,
+              "shape": "circle",
+              "type": "ui-overlay",
+              "width": 334,
+              "x": 40,
+              "y": 333
+            }
+          ]
+        },
+        {
+          "circle": true,
+          "exact": true,
+          "height": 400,
+          "id": "twitter-header/profile",
+          "maxBytes": 2000000,
+          "name": {
+            "en": "Profile photo",
+            "zh": "头像"
+          },
+          "note": {
+            "en": "Shown as a circle",
+            "zh": "显示为圆形"
+          },
+          "ratio": "1:1",
+          "width": 400
+        },
+        {
+          "exact": true,
+          "height": 900,
+          "id": "twitter-header/post",
+          "name": {
+            "en": "Post image (16:9)",
+            "zh": "帖子配图（16:9）"
+          },
+          "note": {
+            "en": "Single images in standard shapes show uncropped",
+            "zh": "标准比例的单张图片会完整显示"
+          },
+          "ratio": "16:9",
+          "width": 1600
+        },
+        {
+          "exact": true,
+          "height": 1080,
+          "id": "twitter-header/post-square",
+          "name": {
+            "en": "Post image (square)",
+            "zh": "帖子配图（方形）"
+          },
+          "note": {
+            "en": "Takes more of the timeline than 16:9",
+            "zh": "在时间线里比 16:9 占的位置更大"
+          },
+          "ratio": "1:1",
+          "width": 1080
+        }
+      ],
+      "url": "https://cropden.com/resize/twitter-header",
+      "verified": "2026-10"
+    },
+    {
+      "facts": [
+        {
+          "label": {
+            "en": "Max file size",
+            "zh": "文件大小上限"
+          },
+          "value": {
+            "en": "10 MB",
+            "zh": "10 MB"
+          }
+        }
+      ],
+      "formats": [
+        "JPG",
+        "PNG",
+        "GIF"
+      ],
+      "id": "twitch-banner",
+      "name": {
+        "en": "Twitch banner",
+        "zh": "Twitch 横幅"
+      },
+      "platform": "Twitch",
+      "sizes": [
+        {
+          "exact": true,
+          "height": 480,
+          "id": "twitch-banner/profile-banner",
+          "maxBytes": 10000000,
+          "name": {
+            "en": "Profile banner",
+            "zh": "个人主页横幅"
+          },
+          "note": {
+            "en": "Shown behind your channel name; keep the middle clear",
+            "zh": "显示在频道名背后；中间区域保持干净"
+          },
+          "ratio": "5:2",
+          "recommended": true,
+          "width": 1200
+        },
+        {
+          "exact": true,
+          "height": 1080,
+          "id": "twitch-banner/offline-banner",
+          "maxBytes": 10000000,
+          "name": {
+            "en": "Offline screen",
+            "zh": "离线画面"
+          },
+          "note": {
+            "en": "Fills the player while you are offline",
+            "zh": "不直播时铺满播放器"
+          },
+          "ratio": "16:9",
+          "width": 1920
+        },
+        {
+          "exact": true,
+          "height": 160,
+          "id": "twitch-banner/panel",
+          "maxBytes": 2900000,
+          "name": {
+            "en": "About panel",
+            "zh": "简介面板"
+          },
+          "note": {
+            "en": "Panels are 320 px wide; height can vary",
+            "zh": "面板宽 320 px，高度可变"
+          },
+          "ratio": "2:1",
+          "width": 320
+        },
+        {
+          "circle": true,
+          "exact": true,
+          "height": 256,
+          "id": "twitch-banner/profile-picture",
+          "maxBytes": 10000000,
+          "name": {
+            "en": "Profile picture",
+            "zh": "头像"
+          },
+          "note": {
+            "en": "Shown as a circle",
+            "zh": "显示为圆形"
+          },
+          "ratio": "1:1",
+          "width": 256
+        }
+      ],
+      "url": "https://cropden.com/resize/twitch-banner",
+      "verified": "2026-10"
+    },
+    {
+      "facts": [
+        {
+          "label": {
+            "en": "Recommended frame rate",
+            "zh": "推荐帧率"
+          },
+          "value": {
+            "en": "30 fps (60 fps works too)",
+            "zh": "30 fps（60 fps 也可以）"
+          }
+        }
+      ],
+      "formats": [
+        "MP4",
+        "MOV",
+        "JPG (photos)"
+      ],
+      "id": "tiktok-video",
+      "name": {
+        "en": "TikTok video",
+        "zh": "TikTok 视频"
+      },
+      "platform": "TikTok",
+      "sizes": [
+        {
+          "exact": true,
+          "height": 1920,
+          "id": "tiktok-video/video",
+          "name": {
+            "en": "Video / photo slide",
+            "zh": "视频 / 图文"
+          },
+          "note": {
+            "en": "Full-screen 9:16; keep text out of the bottom 360 px",
+            "zh": "9:16 全屏；文字避开底部 360 px"
+          },
+          "ratio": "9:16",
+          "recommended": true,
+          "width": 1080,
+          "zones": [
+            {
+              "height": 130,
+              "label": {
+                "en": "Tabs & search",
+                "zh": "顶部标签和搜索"
+              },
+              "measured": true,
+              "type": "ui-overlay",
+              "width": 1080,
+              "x": 0,
+              "y": 0
+            },
+            {
+              "height": 760,
+              "label": {
+                "en": "Like, comment, share",
+                "zh": "点赞、评论、分享"
+              },
+              "measured": true,
+              "type": "ui-overlay",
+              "width": 140,
+              "x": 940,
+              "y": 800
+            },
+            {
+              "height": 360,
+              "label": {
+                "en": "Caption & sound",
+                "zh": "文案和音乐"
+              },
+              "measured": true,
+              "type": "ui-overlay",
+              "width": 1080,
+              "x": 0,
+              "y": 1560
+            }
+          ]
+        },
+        {
+          "exact": true,
+          "height": 1080,
+          "id": "tiktok-video/landscape",
+          "name": {
+            "en": "Horizontal video",
+            "zh": "横屏视频"
+          },
+          "note": {
+            "en": "Plays letterboxed in the For You feed",
+            "zh": "在推荐流中会加上下黑边"
+          },
+          "ratio": "16:9",
+          "width": 1920
+        },
+        {
+          "circle": true,
+          "exact": true,
+          "height": 720,
+          "id": "tiktok-video/profile",
+          "name": {
+            "en": "Profile photo",
+            "zh": "头像"
+          },
+          "note": {
+            "en": "Shown as a circle",
+            "zh": "显示为圆形"
+          },
+          "ratio": "1:1",
+          "width": 720
+        }
+      ],
+      "url": "https://cropden.com/resize/tiktok-video",
+      "verified": "2026-10"
+    },
+    {
+      "facts": [
+        {
+          "label": {
+            "en": "Upload",
+            "zh": "上传方式"
+          },
+          "value": {
+            "en": "One square file, 112 to 4096 px: Twitch makes the smaller sizes",
+            "zh": "一个方形文件，112 到 4096 px，小尺寸由 Twitch 自动生成"
+          }
+        },
+        {
+          "label": {
+            "en": "Animated emotes",
+            "zh": "动态表情"
+          },
+          "value": {
+            "en": "GIF, up to 60 frames and 1 MB, at most 3 flashes a second",
+            "zh": "GIF，最多 60 帧、1 MB，每秒闪烁不超过 3 次"
+          }
+        }
+      ],
+      "formats": [
+        "PNG",
+        "GIF (animated)"
+      ],
+      "id": "twitch-emote",
+      "name": {
+        "en": "Twitch emote",
+        "zh": "Twitch 表情"
+      },
+      "platform": "Twitch",
+      "sizes": [
+        {
+          "exact": true,
+          "height": 112,
+          "id": "twitch-emote/emote",
+          "maxBytes": 1000000,
+          "name": {
+            "en": "Emote (auto-resize)",
+            "zh": "表情（自动缩放）"
+          },
+          "note": {
+            "en": "Use a transparent PNG. Twitch makes the 56 and 28 px sizes",
+            "zh": "请用透明 PNG，56 和 28 px 由 Twitch 自动生成"
+          },
+          "ratio": "1:1",
+          "recommended": true,
+          "width": 112
+        },
+        {
+          "exact": true,
+          "height": 56,
+          "id": "twitch-emote/emote-56",
+          "name": {
+            "en": "Manual upload, medium",
+            "zh": "手动上传，中尺寸"
+          },
+          "note": {
+            "en": "Only when auto-resize is off",
+            "zh": "仅在关闭自动缩放时需要"
+          },
+          "ratio": "1:1",
+          "width": 56
+        },
+        {
+          "exact": true,
+          "height": 28,
+          "id": "twitch-emote/emote-28",
+          "name": {
+            "en": "Manual upload, small",
+            "zh": "手动上传，小尺寸"
+          },
+          "note": {
+            "en": "Only when auto-resize is off. Check it stays readable",
+            "zh": "仅在关闭自动缩放时需要，注意确认还看得清"
+          },
+          "ratio": "1:1",
+          "width": 28
+        }
+      ],
+      "url": "https://cropden.com/resize/twitch-emote",
+      "verified": "2026-11"
+    },
+    {
+      "facts": [
+        {
+          "label": {
+            "en": "Animated GIF",
+            "zh": "动态 GIF"
+          },
+          "value": {
+            "en": "Up to 50 frames",
+            "zh": "最多 50 帧"
+          }
+        },
+        {
+          "label": {
+            "en": "Slack recommends",
+            "zh": "Slack 建议"
+          },
+          "value": {
+            "en": "Square, under 128 KB, transparent background",
+            "zh": "方形、128 KB 以内、透明背景"
+          }
+        }
+      ],
+      "formats": [
+        "PNG",
+        "JPG",
+        "GIF"
+      ],
+      "id": "slack-emoji",
+      "name": {
+        "en": "Slack emoji",
+        "zh": "Slack 表情"
+      },
+      "platform": "Slack",
+      "sizes": [
+        {
+          "exact": true,
+          "height": 128,
+          "id": "slack-emoji/emoji",
+          "maxBytes": 128000,
+          "name": {
+            "en": "Custom emoji",
+            "zh": "自定义表情"
+          },
+          "note": {
+            "en": "Slack names no pixel size; 128 × 128 stays sharp in chat",
+            "zh": "Slack 没有规定像素尺寸；128 × 128 在聊天里足够清晰"
+          },
+          "ratio": "1:1",
+          "recommended": true,
+          "width": 128
+        }
+      ],
+      "url": "https://cropden.com/resize/slack-emoji",
+      "verified": "2026-11"
+    },
+    {
+      "formats": [
+        "JPG",
+        "PNG"
+      ],
+      "id": "facebook",
+      "platform": "Facebook",
+      "sizes": [
+        {
+          "exact": true,
+          "height": 1350,
+          "id": "facebook/feed-portrait",
+          "name": {
+            "en": "Feed post (4:5)",
+            "zh": "动态帖子（4:5）"
+          },
+          "note": {
+            "en": "Tallest shape the feed shows in full on phones",
+            "zh": "手机信息流能完整显示的最高比例"
+          },
+          "ratio": "4:5",
+          "width": 1080
+        },
+        {
+          "exact": true,
+          "height": 1080,
+          "id": "facebook/feed-square",
+          "name": {
+            "en": "Feed post (square)",
+            "zh": "动态帖子（方形）"
+          },
+          "ratio": "1:1",
+          "width": 1080
+        },
+        {
+          "exact": true,
+          "height": 1920,
+          "id": "facebook/story",
+          "name": {
+            "en": "Story",
+            "zh": "快拍"
+          },
+          "note": {
+            "en": "Leave the top and bottom 250 px (about 14%) free of text",
+            "zh": "顶部和底部各 250 px（约 14%）不要放文字"
+          },
+          "ratio": "9:16",
+          "width": 1080,
+          "zones": [
+            {
+              "height": 250,
+              "label": {
+                "en": "Profile & progress bar",
+                "zh": "头像和进度条"
+              },
+              "measured": true,
+              "type": "ui-overlay",
+              "width": 1080,
+              "x": 0,
+              "y": 0
+            },
+            {
+              "height": 250,
+              "label": {
+                "en": "Reply bar",
+                "zh": "回复栏"
+              },
+              "measured": true,
+              "type": "ui-overlay",
+              "width": 1080,
+              "x": 0,
+              "y": 1670
+            }
+          ]
+        },
+        {
+          "exact": true,
+          "height": 630,
+          "id": "facebook/link",
+          "name": {
+            "en": "Link preview",
+            "zh": "链接预览图"
+          },
+          "note": {
+            "en": "The og:image shown when a URL is shared",
+            "zh": "分享网址时显示的 og:image"
+          },
+          "ratio": "40:21",
+          "width": 1200
+        }
+      ],
+      "url": "https://cropden.com/social-media-image-sizes#facebook",
+      "verified": "2026-10"
+    },
+    {
+      "facts": [
+        {
+          "label": {
+            "en": "Max file size",
+            "zh": "文件大小上限"
+          },
+          "value": {
+            "en": "20 MB",
+            "zh": "20 MB"
+          }
+        },
+        {
+          "label": {
+            "en": "Tallest shown in full",
+            "zh": "最高完整显示"
+          },
+          "value": {
+            "en": "About 1:2.1; taller pins are cut off in the feed",
+            "zh": "约 1:2.1，更长的 Pin 在信息流里会被截断"
+          }
+        }
+      ],
+      "formats": [
+        "JPG",
+        "PNG"
+      ],
+      "id": "pinterest",
+      "platform": "Pinterest",
+      "sizes": [
+        {
+          "exact": true,
+          "height": 1500,
+          "id": "pinterest/pin",
+          "maxBytes": 20000000,
+          "name": {
+            "en": "Standard pin (2:3)",
+            "zh": "标准 Pin（2:3）"
+          },
+          "note": {
+            "en": "The shape Pinterest recommends",
+            "zh": "Pinterest 官方推荐的比例"
+          },
+          "ratio": "2:3",
+          "width": 1000
+        },
+        {
+          "exact": true,
+          "height": 1000,
+          "id": "pinterest/square",
+          "maxBytes": 20000000,
+          "name": {
+            "en": "Square pin",
+            "zh": "方形 Pin"
+          },
+          "ratio": "1:1",
+          "width": 1000
+        },
+        {
+          "exact": true,
+          "height": 1920,
+          "id": "pinterest/video",
+          "maxBytes": 20000000,
+          "name": {
+            "en": "Video pin cover (9:16)",
+            "zh": "视频 Pin 封面（9:16）"
+          },
+          "ratio": "9:16",
+          "width": 1080
+        }
+      ],
+      "url": "https://cropden.com/social-media-image-sizes#pinterest",
+      "verified": "2026-10"
+    },
+    {
+      "formats": [
+        "JPG",
+        "PNG"
+      ],
+      "id": "snapchat",
+      "platform": "Snapchat",
+      "sizes": [
+        {
+          "exact": true,
+          "height": 1920,
+          "id": "snapchat/story",
+          "maxBytes": 5000000,
+          "name": {
+            "en": "Story / Spotlight",
+            "zh": "快拍 / Spotlight"
+          },
+          "note": {
+            "en": "Keep text out of the top and bottom 150 px",
+            "zh": "文字避开顶部和底部 150 px"
+          },
+          "ratio": "9:16",
+          "width": 1080,
+          "zones": [
+            {
+              "height": 150,
+              "label": {
+                "en": "Top bar",
+                "zh": "顶部栏"
+              },
+              "measured": true,
+              "type": "ui-overlay",
+              "width": 1080,
+              "x": 0,
+              "y": 0
+            },
+            {
+              "height": 150,
+              "label": {
+                "en": "Reply & camera bar",
+                "zh": "回复和相机栏"
+              },
+              "measured": true,
+              "type": "ui-overlay",
+              "width": 1080,
+              "x": 0,
+              "y": 1770
+            }
+          ]
+        }
+      ],
+      "url": "https://cropden.com/social-media-image-sizes#snapchat",
+      "verified": "2026-10"
+    },
+    {
+      "formats": [
+        "JPG",
+        "PNG",
+        "GIF"
+      ],
+      "id": "etsy",
+      "platform": "Etsy",
+      "sizes": [
+        {
+          "exact": true,
+          "height": 2250,
+          "id": "etsy/listing",
+          "minHeight": 1500,
+          "minWidth": 2000,
+          "name": {
+            "en": "Listing photo (4:3)",
+            "zh": "商品图（4:3）"
+          },
+          "note": {
+            "en": "Search results can show a square crop; keep the item centered",
+            "zh": "搜索结果可能裁成正方形，商品放在中间"
+          },
+          "ratio": "4:3",
+          "width": 3000,
+          "zones": [
+            {
+              "height": 2250,
+              "label": {
+                "en": "Square search thumbnail",
+                "zh": "搜索结果方形缩略图"
+              },
+              "measured": true,
+              "type": "crop-preview",
+              "width": 2250,
+              "x": 375,
+              "y": 0
+            }
+          ]
+        },
+        {
+          "exact": true,
+          "height": 840,
+          "id": "etsy/banner",
+          "minHeight": 300,
+          "minWidth": 1200,
+          "name": {
+            "en": "Shop banner (4:1)",
+            "zh": "店铺横幅（4:1）"
+          },
+          "ratio": "4:1",
+          "width": 3360
+        },
+        {
+          "exact": true,
+          "height": 500,
+          "id": "etsy/icon",
+          "name": {
+            "en": "Shop icon",
+            "zh": "店铺图标"
+          },
+          "ratio": "1:1",
+          "width": 500
+        }
+      ],
+      "url": "https://cropden.com/social-media-image-sizes#etsy",
+      "verified": "2026-10"
+    },
+    {
+      "facts": [
+        {
+          "label": {
+            "en": "Largest accepted",
+            "zh": "最大尺寸"
+          },
+          "value": {
+            "en": "5000 × 5000 px (25 MP)",
+            "zh": "5000 × 5000 px（2500 万像素）"
+          }
+        }
+      ],
+      "formats": [
+        "JPG",
+        "PNG",
+        "WebP",
+        "GIF"
+      ],
+      "id": "shopify",
+      "platform": "Shopify",
+      "sizes": [
+        {
+          "exact": true,
+          "height": 2048,
+          "id": "shopify/product",
+          "maxBytes": 20000000,
+          "minHeight": 800,
+          "minWidth": 800,
+          "name": {
+            "en": "Product image",
+            "zh": "商品图"
+          },
+          "note": {
+            "en": "Anything over 800 × 800 gets zoom; keep one shape per store",
+            "zh": "超过 800 × 800 才能放大查看；全店统一一种比例"
+          },
+          "ratio": "1:1",
+          "width": 2048
+        }
+      ],
+      "url": "https://cropden.com/social-media-image-sizes#shopify",
+      "verified": "2026-10"
+    },
+    {
+      "formats": [
+        "JPG",
+        "PNG",
+        "GIF",
+        "TIFF"
+      ],
+      "id": "ebay",
+      "platform": "eBay",
+      "sizes": [
+        {
+          "exact": true,
+          "height": 1600,
+          "id": "ebay/listing",
+          "maxBytes": 12000000,
+          "minHeight": 500,
+          "minWidth": 500,
+          "name": {
+            "en": "Listing photo",
+            "zh": "商品图"
+          },
+          "note": {
+            "en": "1600 px on the long side turns on zoom",
+            "zh": "长边达到 1600 px 才能放大查看"
+          },
+          "ratio": "1:1",
+          "width": 1600
+        }
+      ],
+      "url": "https://cropden.com/social-media-image-sizes#ebay",
+      "verified": "2026-10"
+    },
+    {
+      "facts": [
+        {
+          "label": {
+            "en": "Main image background",
+            "zh": "主图背景"
+          },
+          "value": {
+            "en": "Pure white (RGB 255, 255, 255)",
+            "zh": "纯白（RGB 255, 255, 255）"
+          }
+        }
+      ],
+      "formats": [
+        "JPG",
+        "PNG",
+        "TIFF",
+        "GIF (static)"
+      ],
+      "id": "amazon",
+      "platform": "Amazon",
+      "sizes": [
+        {
+          "exact": true,
+          "height": 2000,
+          "id": "amazon/main",
+          "minHeight": 1000,
+          "minWidth": 1000,
+          "name": {
+            "en": "Main product image",
+            "zh": "商品主图"
+          },
+          "note": {
+            "en": "Product fills about 85% of the frame; 1000 px+ for zoom",
+            "zh": "商品约占画面 85%；1000 px 以上才能放大查看"
+          },
+          "ratio": "1:1",
+          "width": 2000
+        }
+      ],
+      "url": "https://cropden.com/social-media-image-sizes#amazon",
+      "verified": "2026-10"
+    }
+  ],
+  "license": "CC-BY-4.0",
+  "name": "social-media-image-sizes",
+  "passportPhotos": {
+    "facts": [
+      {
+        "label": {
+          "en": "Background (US)",
+          "zh": "背景（美国）"
+        },
+        "value": {
+          "en": "Plain white or off-white",
+          "zh": "纯白或米白"
+        }
+      },
+      {
+        "label": {
+          "en": "Photo age",
+          "zh": "照片时效"
+        },
+        "value": {
+          "en": "Taken in the last 6 months",
+          "zh": "近 6 个月内拍摄"
+        }
+      },
+      {
+        "label": {
+          "en": "Glasses",
+          "zh": "眼镜"
+        },
+        "value": {
+          "en": "Not allowed (US)",
+          "zh": "不允许佩戴（美国）"
+        }
+      }
+    ],
+    "photos": [
+      {
+        "eyeMax": 0.69,
+        "eyeMin": 0.56,
+        "headMax": 0.69,
+        "headMin": 0.5,
+        "height": 600,
+        "id": "us",
+        "maxBytes": 240000,
+        "minHeight": 600,
+        "minWidth": 600,
+        "name": {
+          "en": "US passport & visa",
+          "zh": "美国护照 / 签证"
+        },
+        "note": {
+          "en": "2 × 2 in · head 1 to 1⅜ in · online: up to 1200 × 1200",
+          "zh": "2 × 2 英寸 · 头部 1 到 1⅜ 英寸 · 在线提交最大 1200 × 1200"
+        },
+        "printHeightMm": 50.8,
+        "printWidthMm": 50.8,
+        "width": 600
+      },
+      {
+        "headMax": 0.756,
+        "headMin": 0.644,
+        "height": 771,
+        "id": "uk",
+        "name": {
+          "en": "UK passport",
+          "zh": "英国护照"
+        },
+        "note": {
+          "en": "35 × 45 mm · head 29 to 34 mm",
+          "zh": "35 × 45 毫米 · 头部 29 到 34 毫米"
+        },
+        "printHeightMm": 45,
+        "printWidthMm": 35,
+        "width": 600
+      },
+      {
+        "headMax": 0.8,
+        "headMin": 0.711,
+        "height": 771,
+        "id": "schengen",
+        "name": {
+          "en": "EU / Schengen",
+          "zh": "欧盟 / 申根"
+        },
+        "note": {
+          "en": "35 × 45 mm · head 32 to 36 mm",
+          "zh": "35 × 45 毫米 · 头部 32 到 36 毫米"
+        },
+        "printHeightMm": 45,
+        "printWidthMm": 35,
+        "width": 600
+      },
+      {
+        "headMax": 0.514,
+        "headMin": 0.443,
+        "height": 840,
+        "id": "canada",
+        "name": {
+          "en": "Canada",
+          "zh": "加拿大"
+        },
+        "note": {
+          "en": "50 × 70 mm · head 31 to 36 mm",
+          "zh": "50 × 70 毫米 · 头部 31 到 36 毫米"
+        },
+        "printHeightMm": 70,
+        "printWidthMm": 50,
+        "width": 600
+      },
+      {
+        "headMax": 0.8,
+        "headMin": 0.711,
+        "height": 771,
+        "id": "australia",
+        "name": {
+          "en": "Australia",
+          "zh": "澳大利亚"
+        },
+        "note": {
+          "en": "35 × 45 mm · head 32 to 36 mm",
+          "zh": "35 × 45 毫米 · 头部 32 到 36 毫米"
+        },
+        "printHeightMm": 45,
+        "printWidthMm": 35,
+        "width": 600
+      },
+      {
+        "headMax": 0.688,
+        "headMin": 0.583,
+        "height": 873,
+        "id": "china-visa",
+        "name": {
+          "en": "China visa",
+          "zh": "中国签证"
+        },
+        "note": {
+          "en": "33 × 48 mm · head 28 to 33 mm",
+          "zh": "33 × 48 毫米 · 头部 28 到 33 毫米"
+        },
+        "printHeightMm": 48,
+        "printWidthMm": 33,
+        "width": 600
+      },
+      {
+        "headMax": 0.8,
+        "headMin": 0.711,
+        "height": 771,
+        "id": "japan",
+        "name": {
+          "en": "Japan passport",
+          "zh": "日本护照"
+        },
+        "note": {
+          "en": "35 × 45 mm · head 32 to 36 mm",
+          "zh": "35 × 45 毫米 · 头部 32 到 36 毫米"
+        },
+        "printHeightMm": 45,
+        "printWidthMm": 35,
+        "width": 600
+      }
+    ],
+    "url": "https://cropden.com/resize/passport-photo",
+    "verified": "2026-10"
+  },
+  "source": "https://github.com/geektao1024/social-media-image-sizes",
+  "version": "0.1.0"
+}
