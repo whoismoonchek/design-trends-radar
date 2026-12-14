@@ -28,7 +28,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
-from urllib.parse import urljoin, urlparse
+from urllib.parse import quote_plus, urljoin, urlparse
 
 import feedparser
 import requests
@@ -37,6 +37,11 @@ from dotenv import load_dotenv
 from google import genai
 from google.genai import types
 from youtube_transcript_api import YouTubeTranscriptApi
+
+try:
+    from googlenewsdecoder import gnewsdecoder
+except ImportError:  # pragma: no cover
+    gnewsdecoder = None
 
 # ---------------------------------------------------------------------------
 # Paths & Constants
@@ -53,6 +58,7 @@ ARCHIVE_END_MARKER = "<!-- ARCHIVE_LIST_END -->"
 HTTP_TIMEOUT = 20
 ARTICLE_TIMEOUT = 15
 MAX_RSS_ITEMS_PER_FEED = 8
+MAX_GNEWS_ITEMS_PER_QUERY = 5
 MAX_YT_VIDEOS_PER_CHANNEL = 5
 MAX_REDDIT_POSTS_PER_SUB = 6
 MAX_REDDIT_COMMENTS = 5
@@ -90,7 +96,7 @@ logger = logging.getLogger("design_trends_radar")
 
 @dataclass
 class ContentItem:
-    source_type: str  # "rss" | "youtube" | "reddit"
+    source_type: str  # "rss" | "google_news" | "youtube" | "youtube_search" | "social_sizes" | "product_hunt" | "reddit"
     source_name: str
     title: str
     url: str
@@ -104,6 +110,8 @@ class ContentItem:
 class CollectionStats:
     rss_total: int = 0
     rss_ok: int = 0
+    google_news_total: int = 0
+    google_news_ok: int = 0
     youtube_total: int = 0
     youtube_ok: int = 0
     reddit_total: int = 0
@@ -112,16 +120,18 @@ class CollectionStats:
 
     @property
     def sources_ok(self) -> int:
-        return self.rss_ok + self.youtube_ok + self.reddit_ok
+        return self.rss_ok + self.google_news_ok + self.youtube_ok + self.reddit_ok
 
     @property
     def sources_total(self) -> int:
-        return self.rss_total + self.youtube_total + self.reddit_total
+        return self.rss_total + self.google_news_total + self.youtube_total + self.reddit_total
 
     def format_breakdown(self) -> str:
         parts: list[str] = []
         if self.rss_total > 0:
             parts.append(f"RSS: {self.rss_ok}")
+        if self.google_news_total > 0:
+            parts.append(f"Google News: {self.google_news_ok}")
         if self.youtube_total > 0:
             parts.append(f"YouTube: {self.youtube_ok}")
         if self.reddit_total > 0:
@@ -135,6 +145,18 @@ class CollectionStats:
 
 def clean_whitespace(text: str) -> str:
     return re.sub(r"\s+", " ", text or "").strip()
+
+
+def is_sponsored_content(title: str, url: str) -> bool:
+    lower_title = (title or "").lower()
+    lower_url = (url or "").lower()
+    return any(kw in lower_url or kw in lower_title for kw in SPONSORED_KEYWORDS)
+
+
+def normalize_title_key(title: str) -> str:
+    cleaned = clean_whitespace(title).lower()
+    cleaned = re.sub(r"[^\w\s]", "", cleaned)
+    return re.sub(r"\s+", " ", cleaned).strip()
 
 
 def strip_html(raw_html: str) -> str:
@@ -299,9 +321,7 @@ def collect_rss(
             if not link:
                 continue
 
-            lower_link = link.lower()
-            lower_title = title.lower()
-            if any(kw in lower_link or kw in lower_title for kw in SPONSORED_KEYWORDS):
+            if is_sponsored_content(title, link):
                 logger.info("Skipping sponsored RSS item [%s]: %s (%s)", name, title, link)
                 continue
 
@@ -354,6 +374,170 @@ def collect_rss(
             collected_for_feed += 1
 
         logger.info("RSS [%s]: collected %d recent items", name, collected_for_feed)
+
+    return items
+
+
+def decode_google_news_url(gnews_url: str) -> str | None:
+    """Resolve a Google News RSS redirect URL to the publisher's real URL."""
+    if not gnews_url:
+        return None
+    parsed = urlparse(gnews_url)
+    if "news.google.com" not in (parsed.netloc or "").lower():
+        return normalize_url(gnews_url)
+    if gnewsdecoder is None:
+        return None
+    try:
+        result = gnewsdecoder(gnews_url, interval=0.5)
+        if isinstance(result, dict) and (result.get("status") or result.get("success")):
+            decoded = normalize_url(result.get("decoded_url"))
+            if decoded and "news.google.com" not in urlparse(decoded).netloc.lower():
+                return decoded
+    except Exception as exc:
+        logger.debug("Google News URL decode failed (%s): %s", gnews_url, exc)
+    return None
+
+
+def collect_google_news(
+    queries: list[str],
+    cutoff_dt: datetime,
+    days_back: int,
+    stats: CollectionStats,
+) -> list[ContentItem]:
+    items: list[ContentItem] = []
+    clean_queries = [q.strip() for q in queries if isinstance(q, str) and q.strip()]
+    stats.google_news_total = len(clean_queries)
+    seen_titles: set[str] = set()
+    seen_urls: set[str] = set()
+
+    if clean_queries and gnewsdecoder is None:
+        logger.warning("googlenewsdecoder is not installed; Google News items will use RSS metadata only.")
+
+    for query in clean_queries:
+        rss_url = (
+            f"https://news.google.com/rss/search?q={quote_plus(query)}+when:{days_back}d"
+            f"&hl=en-US&gl=US&ceid=US:en"
+        )
+        logger.info("Fetching Google News RSS: %r", query)
+        try:
+            resp = requests.get(rss_url, headers=BROWSER_HEADERS, timeout=HTTP_TIMEOUT)
+            resp.raise_for_status()
+            parsed = feedparser.parse(resp.content)
+        except Exception as exc:
+            logger.warning("Google News query failed [%s]: %s", query, exc)
+            continue
+
+        if getattr(parsed, "bozo", False) and not parsed.entries:
+            logger.warning(
+                "Google News feed malformed [%s]: %s",
+                query,
+                getattr(parsed, "bozo_exception", "unknown"),
+            )
+            continue
+
+        stats.google_news_ok += 1
+        collected_for_query = 0
+
+        for entry in parsed.entries:
+            if collected_for_query >= MAX_GNEWS_ITEMS_PER_QUERY:
+                break
+
+            pub_dt = parse_feed_entry_datetime(entry)
+            if pub_dt is not None and pub_dt < cutoff_dt:
+                continue
+
+            gnews_link = normalize_url(entry.get("link"))
+            raw_title = clean_whitespace(entry.get("title", ""))
+            if not gnews_link or not raw_title:
+                continue
+
+            # Extract publisher name from <source> tag or trailing " - Publisher"
+            source_obj = entry.get("source")
+            publisher = ""
+            if isinstance(source_obj, dict):
+                publisher = clean_whitespace(source_obj.get("title", ""))
+            elif source_obj is not None:
+                publisher = clean_whitespace(getattr(source_obj, "title", ""))
+
+            title = raw_title
+            if publisher and title.endswith(f" - {publisher}"):
+                title = title[: -(len(publisher) + 3)].strip()
+            elif " - " in title:
+                maybe_title, maybe_pub = title.rsplit(" - ", 1)
+                if maybe_title and len(maybe_pub) <= 60:
+                    title = maybe_title.strip()
+                    if not publisher:
+                        publisher = maybe_pub.strip()
+
+            title_key = normalize_title_key(title)
+            if not title_key or title_key in seen_titles:
+                continue
+
+            if is_sponsored_content(title, gnews_link):
+                logger.info("Skipping sponsored Google News item [%s]: %s", query, title)
+                continue
+
+            decoded_url = decode_google_news_url(gnews_link)
+            final_url = decoded_url or gnews_link
+
+            if final_url in seen_urls:
+                continue
+            if decoded_url and is_sponsored_content(title, decoded_url):
+                logger.info("Skipping sponsored decoded Google News item [%s]: %s (%s)", query, title, decoded_url)
+                continue
+
+            summary_text = strip_html(entry.get("summary") or entry.get("description") or "")
+            extracted_text = ""
+            image_url = None
+
+            if decoded_url:
+                try:
+                    art_resp = requests.get(decoded_url, headers=BROWSER_HEADERS, timeout=ARTICLE_TIMEOUT)
+                    if art_resp.ok and art_resp.text:
+                        extracted = trafilatura.extract(
+                            art_resp.text,
+                            url=decoded_url,
+                            include_comments=False,
+                            include_tables=False,
+                            favor_precision=True,
+                        )
+                        if extracted and len(extracted.strip()) >= 180:
+                            extracted_text = clean_whitespace(extracted)
+                        image_url = extract_meta_image(art_resp.text, decoded_url)
+                except Exception as exc:
+                    logger.debug("Google News article fetch failed [%s] %s: %s", query, decoded_url, exc)
+
+            if not extracted_text:
+                fallback_parts = [f"Заголовок: {title}"]
+                if publisher:
+                    fallback_parts.append(f"Источник: {publisher}")
+                if summary_text:
+                    fallback_parts.append(f"Описание: {summary_text}")
+                extracted_text = "\n".join(fallback_parts)
+
+            seen_titles.add(title_key)
+            seen_urls.add(final_url)
+
+            source_label = f"Google News ({publisher})" if publisher else f"Google News ({query})"
+            items.append(
+                ContentItem(
+                    source_type="google_news",
+                    source_name=source_label,
+                    title=title,
+                    url=final_url,
+                    published_at=(pub_dt or datetime.now(timezone.utc)).strftime("%Y-%m-%d"),
+                    text=truncate_text(extracted_text, MAX_ARTICLE_CHARS),
+                    image_url=image_url,
+                    extra={
+                        "query": query,
+                        "publisher": publisher,
+                        "decoded": bool(decoded_url),
+                    },
+                )
+            )
+            collected_for_query += 1
+
+        logger.info("Google News [%s]: collected %d items", query, collected_for_query)
 
     return items
 
@@ -1579,21 +1763,17 @@ def main() -> None:
     items: list[ContentItem] = []
 
     items.extend(collect_rss(sources.get("rss", []), cutoff_dt, stats))
+    items.extend(collect_google_news(sources.get("news_queries", []), cutoff_dt, days_back, stats))
     items.extend(collect_youtube(sources.get("youtube", []), cutoff_dt, stats))
     items.extend(collect_reddit(sources.get("reddit", []), cutoff_dt, stats))
 
     stats.items_count = len(items)
     logger.info(
-        "Collection finished: %d items from %d/%d sources (RSS %d/%d, YouTube %d/%d, Reddit %d/%d)",
+        "Collection finished: %d items from %d/%d sources (%s)",
         stats.items_count,
         stats.sources_ok,
         stats.sources_total,
-        stats.rss_ok,
-        stats.rss_total,
-        stats.youtube_ok,
-        stats.youtube_total,
-        stats.reddit_ok,
-        stats.reddit_total,
+        stats.format_breakdown() or "no sources",
     )
 
     if not items:
