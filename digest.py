@@ -56,6 +56,21 @@ README_PATH = BASE_DIR / "README.md"
 
 CROPDEN_JSON_URL = "https://cropden.com/data/social-media-image-sizes.json"
 CROPDEN_PAGE_URL = "https://cropden.com/social-media-image-sizes"
+PRODUCT_HUNT_GRAPHQL_URL = "https://api.producthunt.com/v2/api/graphql"
+PRODUCT_HUNT_TOPICS = ("design", "artificial-intelligence", "productivity")
+PRODUCT_HUNT_VISUAL_RE = re.compile(
+    r"\b("
+    r"graphic|graphics|image|images|photo|photos|photography|illustration|vector|svg|"
+    r"font|fonts|typography|icon|icons|logo|logos|banner|banners|thumbnail|thumbnails|"
+    r"poster|mockup|mockups|canvas|figma|photoshop|illustrator|indesign|canva|"
+    r"palette|color|colour|creative|creatives|visual|visuals|upscal\w*|inpaint\w*|outpaint\w*|"
+    r"background\s+remov\w*|texture|textures|layout|template|templates|ad\s+creative|"
+    r"video|videos|motion|animation|animate|animated|after\s+effects|premiere|"
+    r"reels?|shorts|vfx|storyboard|footage|cinematic|keyframe|lottie|"
+    r"3d|blender|render|rendering|mesh|shader|modeling|modelling|sculpt\w*|spline|c4d|cinema\s*4d|gltf"
+    r")\b",
+    re.I,
+)
 
 ARCHIVE_START_MARKER = "<!-- ARCHIVE_LIST_START -->"
 ARCHIVE_END_MARKER = "<!-- ARCHIVE_LIST_END -->"
@@ -125,6 +140,8 @@ class CollectionStats:
     youtube_search_ok: int = 0
     social_sizes_total: int = 0
     social_sizes_ok: int = 0
+    product_hunt_total: int = 0
+    product_hunt_ok: int = 0
     reddit_total: int = 0
     reddit_ok: int = 0
     items_count: int = 0
@@ -137,6 +154,7 @@ class CollectionStats:
             + self.youtube_ok
             + self.youtube_search_ok
             + self.social_sizes_ok
+            + self.product_hunt_ok
             + self.reddit_ok
         )
 
@@ -148,6 +166,7 @@ class CollectionStats:
             + self.youtube_total
             + self.youtube_search_total
             + self.social_sizes_total
+            + self.product_hunt_total
             + self.reddit_total
         )
 
@@ -163,6 +182,8 @@ class CollectionStats:
             parts.append(f"YouTube Search: {self.youtube_search_ok}")
         if self.social_sizes_total > 0:
             parts.append(f"CropDen: {self.social_sizes_ok}")
+        if self.product_hunt_total > 0:
+            parts.append(f"Product Hunt: {self.product_hunt_ok}")
         if self.reddit_total > 0:
             parts.append(f"Reddit: {self.reddit_ok}")
         return ", ".join(parts)
@@ -1074,6 +1095,141 @@ def collect_social_sizes(
         logger.info("Saved CropDen social sizes snapshot to %s", SOCIAL_SIZES_PATH)
 
     return items
+
+
+def collect_product_hunt(
+    cutoff_dt: datetime,
+    token: str,
+    stats: CollectionStats,
+) -> list[ContentItem]:
+    """Fetch top weekly Product Hunt launches in design/AI/productivity related to graphics, video, or 3D."""
+    if not token:
+        logger.info("PRODUCTHUNT_TOKEN is not set; skipping Product Hunt.")
+        return []
+
+    stats.product_hunt_total = len(PRODUCT_HUNT_TOPICS)
+    posted_after = cutoff_dt.strftime("%Y-%m-%dT%H:%M:%SZ")
+    headers = {
+        "Authorization": f"Bearer {token}",
+        "Content-Type": "application/json",
+        "Accept": "application/json",
+        "User-Agent": BROWSER_HEADERS["User-Agent"],
+    }
+    graphql_query = """
+    query TopWeeklyPosts($postedAfter: DateTime!, $topic: String!) {
+      posts(first: 20, order: VOTES, postedAfter: $postedAfter, topic: $topic) {
+        edges {
+          node {
+            id
+            name
+            tagline
+            description
+            url
+            website
+            votesCount
+            createdAt
+            thumbnail {
+              url
+            }
+            topics(first: 6) {
+              edges {
+                node {
+                  name
+                  slug
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+    """
+
+    collected: list[tuple[int, ContentItem]] = []
+    seen_ids: set[str] = set()
+
+    for topic in PRODUCT_HUNT_TOPICS:
+        logger.info("Fetching Product Hunt API v2 topic: %s", topic)
+        try:
+            resp = requests.post(
+                PRODUCT_HUNT_GRAPHQL_URL,
+                headers=headers,
+                json={
+                    "query": graphql_query,
+                    "variables": {"postedAfter": posted_after, "topic": topic},
+                },
+                timeout=HTTP_TIMEOUT,
+            )
+            resp.raise_for_status()
+            payload = resp.json()
+        except Exception as exc:
+            logger.warning("Product Hunt request failed [%s]: %s", topic, exc)
+            continue
+
+        if payload.get("errors"):
+            logger.warning("Product Hunt GraphQL errors [%s]: %s", topic, payload["errors"])
+            continue
+
+        stats.product_hunt_ok += 1
+        edges = ((payload.get("data") or {}).get("posts") or {}).get("edges") or []
+        kept_for_topic = 0
+
+        for edge in edges:
+            node = (edge or {}).get("node") or {}
+            pid = str(node.get("id") or "").strip()
+            if not pid or pid in seen_ids:
+                continue
+
+            name = clean_whitespace(node.get("name", ""))
+            tagline = clean_whitespace(node.get("tagline", ""))
+            description = clean_whitespace(node.get("description", ""))
+            topic_names = [
+                clean_whitespace(((te or {}).get("node") or {}).get("name", ""))
+                for te in ((node.get("topics") or {}).get("edges") or [])
+            ]
+            topic_names = [t for t in topic_names if t]
+
+            combined_check = f"{name} {tagline} {description} {' '.join(topic_names)}"
+            if not PRODUCT_HUNT_VISUAL_RE.search(combined_check):
+                continue
+
+            post_url = normalize_url(node.get("url")) or normalize_url(node.get("website"))
+            if not name or not post_url:
+                continue
+
+            seen_ids.add(pid)
+            votes = int(node.get("votesCount") or 0)
+            created_raw = str(node.get("createdAt") or "")
+            pub_date = created_raw[:10] if len(created_raw) >= 10 else datetime.now(timezone.utc).strftime("%Y-%m-%d")
+            thumb_url = normalize_url((node.get("thumbnail") or {}).get("url"))
+
+            body_parts = [f"{name} — {tagline}" if tagline else name]
+            body_parts.append(f"Апвоуты на Product Hunt: {votes}")
+            if topic_names:
+                body_parts.append(f"Темы: {', '.join(topic_names)}")
+            if description:
+                body_parts.append(f"Описание: {truncate_text(description, 1500)}")
+            website_url = normalize_url(node.get("website"))
+            if website_url and website_url != post_url:
+                body_parts.append(f"Сайт: {website_url}")
+
+            item = ContentItem(
+                source_type="product_hunt",
+                source_name="Product Hunt",
+                title=f"{name}: {tagline}" if tagline else name,
+                url=post_url,
+                published_at=pub_date,
+                text="\n".join(body_parts),
+                image_url=thumb_url if is_valid_image_url(thumb_url) else None,
+                extra={"topic": topic, "votes": votes, "topics": topic_names},
+            )
+            collected.append((votes, item))
+            kept_for_topic += 1
+
+        logger.info("Product Hunt [%s]: kept %d graphics/video/3D launches", topic, kept_for_topic)
+
+    collected.sort(key=lambda pair: pair[0], reverse=True)
+    return [item for _, item in collected[:15]]
 
 
 def extract_reddit_image(post: dict[str, Any]) -> str | None:
@@ -2082,6 +2238,7 @@ def main() -> None:
     telegram_chat_id = os.getenv("TELEGRAM_CHAT_ID", "").strip()
     telegraph_access_token = os.getenv("TELEGRAPH_ACCESS_TOKEN", "").strip()
     youtube_api_key = os.getenv("YOUTUBE_API_KEY", "").strip()
+    producthunt_token = os.getenv("PRODUCTHUNT_TOKEN", "").strip()
     days_back = int(os.getenv("DAYS_BACK", "7").strip() or "7")
 
     missing = [
@@ -2122,6 +2279,7 @@ def main() -> None:
     items.extend(collect_youtube(sources.get("youtube", []), cutoff_dt, stats))
     items.extend(collect_youtube_search(sources.get("youtube_search", []), cutoff_dt, youtube_api_key, stats))
     items.extend(collect_social_sizes(stats))
+    items.extend(collect_product_hunt(cutoff_dt, producthunt_token, stats))
     items.extend(collect_reddit(sources.get("reddit", []), cutoff_dt, stats))
 
     stats.items_count = len(items)
