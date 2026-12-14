@@ -16,6 +16,7 @@ Pipeline:
 
 from __future__ import annotations
 
+import argparse
 import calendar
 import html
 import json
@@ -126,6 +127,7 @@ logging.basicConfig(
     datefmt="%Y-%m-%d %H:%M:%S",
 )
 logger = logging.getLogger("design_trends_radar")
+logging.getLogger("httpx").setLevel(logging.WARNING)
 
 
 # ---------------------------------------------------------------------------
@@ -479,7 +481,9 @@ def collect_google_news(
     if clean_queries and gnewsdecoder is None:
         logger.warning("googlenewsdecoder is not installed; Google News items will use RSS metadata only.")
 
-    for query in clean_queries:
+    for idx_q, query in enumerate(clean_queries):
+        if idx_q > 0:
+            time.sleep(1.0)
         rss_url = (
             f"https://news.google.com/rss/search?q={quote_plus(query)}+when:{days_back}d"
             f"&hl=en-US&gl=US&ceid=US:en"
@@ -487,6 +491,10 @@ def collect_google_news(
         logger.info("Fetching Google News RSS: %r", query)
         try:
             resp = requests.get(rss_url, headers=BROWSER_HEADERS, timeout=HTTP_TIMEOUT)
+            if resp.status_code == 429:
+                logger.warning("Google News rate-limited [%s] (429); retrying after 4s...", query)
+                time.sleep(4.0)
+                resp = requests.get(rss_url, headers=BROWSER_HEADERS, timeout=HTTP_TIMEOUT)
             resp.raise_for_status()
             parsed = feedparser.parse(resp.content)
         except Exception as exc:
@@ -844,6 +852,7 @@ def collect_youtube_search(
         try:
             search_resp = requests.get(
                 "https://www.googleapis.com/youtube/v3/search",
+                headers={"X-Goog-Api-Key": api_key},
                 params={
                     "part": "snippet",
                     "q": query,
@@ -851,14 +860,14 @@ def collect_youtube_search(
                     "publishedAfter": published_after,
                     "order": "viewCount",
                     "maxResults": MAX_YT_SEARCH_RESULTS,
-                    "key": api_key,
                 },
                 timeout=HTTP_TIMEOUT,
             )
             search_resp.raise_for_status()
             search_data = search_resp.json()
         except Exception as exc:
-            logger.warning("YouTube search.list failed [%s]: %s", query, exc)
+            safe_exc = str(exc).replace(api_key, "***")
+            logger.warning("YouTube search.list failed [%s]: %s", query, safe_exc)
             continue
 
         video_ids: list[str] = []
@@ -875,17 +884,18 @@ def collect_youtube_search(
         try:
             videos_resp = requests.get(
                 "https://www.googleapis.com/youtube/v3/videos",
+                headers={"X-Goog-Api-Key": api_key},
                 params={
                     "part": "snippet,statistics",
                     "id": ",".join(video_ids),
-                    "key": api_key,
                 },
                 timeout=HTTP_TIMEOUT,
             )
             videos_resp.raise_for_status()
             videos_data = videos_resp.json()
         except Exception as exc:
-            logger.warning("YouTube videos.list failed [%s]: %s", query, exc)
+            safe_exc = str(exc).replace(api_key, "***")
+            logger.warning("YouTube videos.list failed [%s]: %s", query, safe_exc)
             continue
 
         stats.youtube_search_ok += 1
@@ -2663,7 +2673,102 @@ def save_archive_and_update_readme(
 # Main Pipeline
 # ---------------------------------------------------------------------------
 
-def main() -> None:
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description="Design Trends Radar — Weekly Deep Research Bot")
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Run collection and relevance filtering only (skip Pass 1/2, thumbnail analysis, Telegraph, Telegram, and archive).",
+    )
+    return parser.parse_args(argv)
+
+
+def print_dry_run_report(
+    sources: dict[str, Any],
+    items: list[ContentItem],
+    filtered_items: list[ContentItem],
+    filter_report: dict[str, Any],
+    stats: CollectionStats,
+    youtube_api_key: str,
+    producthunt_token: str,
+) -> None:
+    collected_by_bucket = Counter(_item_bucket(i) for i in items)
+    kept_by_bucket = Counter(_item_bucket(i) for i in filtered_items)
+    collected_by_type = Counter(i.source_type for i in items)
+    kept_by_type = Counter(i.source_type for i in filtered_items)
+
+    lines: list[str] = []
+    lines.append("\n" + "=" * 72)
+    lines.append("DRY-RUN SUMMARY (Collection + Relevance Filter)")
+    lines.append("=" * 72)
+
+    lines.append("\n[RSS Feeds]")
+    for src in sources.get("rss", []):
+        name = src.get("name", "Unknown RSS")
+        c = collected_by_bucket.get(name, 0)
+        k = kept_by_bucket.get(name, 0)
+        lines.append(f"  - {name}: collected={c}, kept={k}")
+
+    lines.append("\n[Google News Queries]")
+    for q in sources.get("news_queries", []):
+        bucket = f"Google News [{q}]"
+        c = collected_by_bucket.get(bucket, 0)
+        k = kept_by_bucket.get(bucket, 0)
+        lines.append(f"  - {q}: collected={c}, kept={k}")
+
+    lines.append("\n[YouTube Channels]")
+    for entry in sources.get("youtube", []):
+        handle = entry if isinstance(entry, str) else entry.get("handle") or str(entry.get("channel_id", ""))
+        bucket = f"YouTube {handle}"
+        c = collected_by_bucket.get(bucket, 0)
+        k = kept_by_bucket.get(bucket, 0)
+        lines.append(f"  - {handle}: collected={c}, kept={k}")
+
+    lines.append("\n[YouTube Search (Data API v3)]")
+    if not youtube_api_key:
+        lines.append("  (skipped: YOUTUBE_API_KEY is not set)")
+    else:
+        for q in sources.get("youtube_search", [])[:MAX_YT_SEARCH_CALLS]:
+            bucket = f"YouTube Search [{q}]"
+            c = collected_by_bucket.get(bucket, 0)
+            k = kept_by_bucket.get(bucket, 0)
+            lines.append(f"  - {q}: collected={c}, kept={k}")
+
+    lines.append("\n[CropDen Social Sizes]")
+    c_sizes = collected_by_type.get("social_sizes", 0)
+    k_sizes = kept_by_type.get("social_sizes", 0)
+    lines.append(f"  - CropDen Social Sizes: collected={c_sizes}, kept={k_sizes}")
+
+    lines.append("\n[Product Hunt]")
+    if not producthunt_token:
+        lines.append("  (skipped: PRODUCTHUNT_TOKEN is not set)")
+    else:
+        c_ph = collected_by_type.get("product_hunt", 0)
+        k_ph = kept_by_type.get("product_hunt", 0)
+        lines.append(f"  - Product Hunt (graphics/video/3D): collected={c_ph}, kept={k_ph}")
+
+    lines.append("\n[Totals by Source Type]")
+    for stype in ("rss", "google_news", "youtube", "youtube_search", "social_sizes", "product_hunt", "reddit"):
+        c = collected_by_type.get(stype, 0)
+        k = kept_by_type.get(stype, 0)
+        if c > 0 or stype in ("rss", "google_news", "youtube", "youtube_search", "social_sizes", "product_hunt"):
+            lines.append(f"  - {stype}: collected={c}, kept={k}")
+
+    lines.append("\n[Overall]")
+    lines.append(f"  Sources OK:        {stats.sources_ok}/{stats.sources_total} ({stats.format_breakdown() or 'none'})")
+    lines.append(f"  Total collected:   {filter_report['total']}")
+    lines.append(f"  Dropped sponsored: {filter_report['sponsored_dropped']}")
+    lines.append(f"  Dropped score < {RELEVANCE_MIN_SCORE}: {filter_report['low_score_dropped']}")
+    lines.append(f"  Kept (score >= {RELEVANCE_MIN_SCORE}): {filter_report['kept']}")
+    lines.append("=" * 72 + "\n")
+
+    print("\n".join(lines), flush=True)
+
+
+def main(argv: list[str] | None = None) -> None:
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    args = parse_args(argv)
     load_dotenv(BASE_DIR / ".env")
 
     gemini_api_key = os.getenv("GEMINI_API_KEY", "").strip()
@@ -2675,15 +2780,16 @@ def main() -> None:
     producthunt_token = os.getenv("PRODUCTHUNT_TOKEN", "").strip()
     days_back = int(os.getenv("DAYS_BACK", "7").strip() or "7")
 
-    missing = [
-        name
-        for name, val in [
-            ("GEMINI_API_KEY", gemini_api_key),
-            ("TELEGRAM_BOT_TOKEN", telegram_bot_token),
-            ("TELEGRAM_CHAT_ID", telegram_chat_id),
-        ]
-        if not val
-    ]
+    required_vars = [("GEMINI_API_KEY", gemini_api_key)]
+    if not args.dry_run:
+        required_vars.extend(
+            [
+                ("TELEGRAM_BOT_TOKEN", telegram_bot_token),
+                ("TELEGRAM_CHAT_ID", telegram_chat_id),
+            ]
+        )
+
+    missing = [name for name, val in required_vars if not val]
     if missing:
         logger.error("Missing required environment variables: %s", ", ".join(missing))
         sys.exit(1)
@@ -2699,7 +2805,8 @@ def main() -> None:
     week_label = f"{iso_year}-W{iso_week:02d}"
 
     logger.info(
-        "Starting Design Trends Radar for %s (looking back %d days since %s)",
+        "Starting Design Trends Radar%s for %s (looking back %d days since %s)",
+        " [DRY-RUN]" if args.dry_run else "",
         week_label,
         days_back,
         cutoff_dt.strftime("%Y-%m-%d"),
@@ -2712,7 +2819,7 @@ def main() -> None:
     items.extend(collect_google_news(sources.get("news_queries", []), cutoff_dt, days_back, stats))
     items.extend(collect_youtube(sources.get("youtube", []), cutoff_dt, stats))
     items.extend(collect_youtube_search(sources.get("youtube_search", []), cutoff_dt, youtube_api_key, stats))
-    items.extend(collect_social_sizes(stats))
+    items.extend(collect_social_sizes(stats, save_snapshot=not args.dry_run))
     items.extend(collect_product_hunt(cutoff_dt, producthunt_token, stats))
     items.extend(collect_reddit(sources.get("reddit", []), cutoff_dt, stats))
 
@@ -2732,12 +2839,26 @@ def main() -> None:
     client = genai.Client(api_key=gemini_api_key)
 
     # Relevance Filter (drop sponsored + keep Gemini score >= 6)
-    filtered_items, _ = filter_relevant_items(
+    filtered_items, filter_report = filter_relevant_items(
         client=client,
         model=gemini_model,
         items=items,
         min_score=RELEVANCE_MIN_SCORE,
     )
+
+    if args.dry_run:
+        print_dry_run_report(
+            sources=sources,
+            items=items,
+            filtered_items=filtered_items,
+            filter_report=filter_report,
+            stats=stats,
+            youtube_api_key=youtube_api_key,
+            producthunt_token=producthunt_token,
+        )
+        logger.info("Dry-run finished successfully.")
+        return
+
     if not filtered_items:
         logger.error("No items passed the relevance filter (score >= %d). Aborting.", RELEVANCE_MIN_SCORE)
         sys.exit(1)
