@@ -82,6 +82,7 @@ MAX_GNEWS_ITEMS_PER_QUERY = 5
 MAX_YT_VIDEOS_PER_CHANNEL = 5
 MAX_YT_SEARCH_CALLS = 5
 MAX_YT_SEARCH_RESULTS = 10
+MAX_THUMBNAILS_TO_ANALYZE = 20
 MAX_REDDIT_POSTS_PER_SUB = 6
 MAX_REDDIT_COMMENTS = 5
 MAX_ARTICLE_CHARS = 3500
@@ -1476,7 +1477,7 @@ def parse_json_response(raw_text: str) -> dict[str, Any]:
 def generate_with_retry(
     client: genai.Client,
     model: str,
-    contents: str,
+    contents: Any,
     config: types.GenerateContentConfig,
     max_attempts: int = 5,
 ) -> Any:
@@ -1514,7 +1515,7 @@ def generate_with_retry(
 def generate_json_with_retry(
     client: genai.Client,
     model: str,
-    contents: str,
+    contents: Any,
     config: types.GenerateContentConfig,
     json_retries: int = 2,
 ) -> dict[str, Any]:
@@ -1540,6 +1541,195 @@ def generate_json_with_retry(
             )
             time.sleep(3)
     raise RuntimeError("Unreachable")  # pragma: no cover
+
+
+def analyze_youtube_thumbnails(
+    client: genai.Client,
+    model: str,
+    items: list[ContentItem],
+    week_label: str,
+    max_thumbnails: int = MAX_THUMBNAILS_TO_ANALYZE,
+) -> dict[str, Any]:
+    """Download top 15-20 most-viewed YouTube thumbnails and analyze them with Gemini Vision."""
+    # Deduplicate YouTube items by video_id / URL, keeping the highest-view / highest-res entry
+    by_video: dict[str, ContentItem] = {}
+    for item in items:
+        if item.source_type not in ("youtube", "youtube_search") or not item.image_url:
+            continue
+        vid_key = str(item.extra.get("video_id") or item.url)
+        existing = by_video.get(vid_key)
+        if existing is None:
+            by_video[vid_key] = item
+        else:
+            existing_views = int(existing.extra.get("views") or 0)
+            new_views = int(item.extra.get("views") or 0)
+            if new_views > existing_views or (
+                new_views == existing_views and "maxres" in (item.image_url or "")
+            ):
+                by_video[vid_key] = item
+
+    candidates = sorted(
+        by_video.values(),
+        key=lambda it: int(it.extra.get("views") or 0),
+        reverse=True,
+    )
+    if not candidates:
+        logger.info("No YouTube thumbnails available for multimodal analysis.")
+        return {}
+
+    downloaded: list[tuple[ContentItem, bytes, str]] = []
+    for item in candidates:
+        if len(downloaded) >= max_thumbnails:
+            break
+        thumb_url = item.image_url
+        if not thumb_url:
+            continue
+        try:
+            resp = requests.get(thumb_url, headers=BROWSER_HEADERS, timeout=ARTICLE_TIMEOUT)
+            resp.raise_for_status()
+            img_bytes = resp.content
+            if not img_bytes or len(img_bytes) < 1000 or len(img_bytes) > 10_000_000:
+                continue
+            content_type = (resp.headers.get("Content-Type") or "image/jpeg").split(";")[0].strip().lower()
+            if content_type not in ("image/jpeg", "image/png", "image/webp"):
+                content_type = "image/jpeg"
+            downloaded.append((item, img_bytes, content_type))
+        except Exception as exc:
+            logger.debug("Thumbnail download failed (%s): %s", thumb_url, exc)
+
+    if not downloaded:
+        logger.warning("Failed to download any YouTube thumbnails for multimodal analysis.")
+        return {}
+
+    logger.info(
+        "Running Gemini thumbnail visual analysis on %d thumbnails with model %s...",
+        len(downloaded),
+        model,
+    )
+
+    intro_prompt = f"""Ты — опытный дизайнер YouTube-превью и арт-директор.
+Ниже {len(downloaded)} превью самых просматриваемых видео за неделю {week_label}.
+
+Проанализируй визуальные приёмы на этих превью с точки зрения практикующего начинающего графического дизайнера, который делает превью для YouTube и обложки для соцсетей.
+
+Для каждого наиболее показательного превью (выбери 6–10 самых интересных и разнообразных примеров, обязательно включив топ по просмотрам) разбери:
+1. `composition` — композиция, сетка, расположение фокуса и баланс в кадре.
+2. `face_and_emotion` — есть ли лицо/персонаж, какая эмоция, взгляд, масштаб, или чем заменили лицо.
+3. `text_style` — текст на превью: сколько слов (или без текста), какой шрифт/начертание, обводка/тень/плашка, читаемость в малом масштабе.
+4. `colors` — цветовая схема, контраст, акценты.
+5. `background` — как решён фон (размытие, градиент, сцена, 3D, вырезка).
+6. `standout_factor` — что именно заставляет глаз зацепиться за это превью в ленте YouTube.
+
+Также дай:
+- `patterns_summary` — общую сводку повторяющихся визуальных паттернов среди всех {len(downloaded)} превью (что реально работает сейчас).
+- `key_takeaways` — 3–5 конкретных приёмов, которые дизайнер может повторить уже на этой неделе.
+
+КРИТИЧЕСКИ ВАЖНО:
+- Пиши на русском языке, простым практическим языком без воды.
+- Поля `thumbnail_url` и `video_url` копируй СТРОГО символ в символ из подписей к изображениям ниже, ничего не придумывай.
+"""
+
+    contents: list[Any] = [intro_prompt]
+    valid_thumb_urls: set[str] = set()
+    valid_video_urls: set[str] = set()
+
+    for idx, (item, img_bytes, mime_type) in enumerate(downloaded, start=1):
+        channel = str(item.extra.get("channel") or item.source_name)
+        views = int(item.extra.get("views") or 0)
+        thumb_url = item.image_url or ""
+        valid_thumb_urls.add(thumb_url)
+        valid_video_urls.add(item.url)
+
+        contents.append(
+            f"=== THUMBNAIL #{idx} ===\n"
+            f"Title: {item.title}\n"
+            f"Channel: {channel}\n"
+            f"Views: {views}\n"
+            f"Video URL: {item.url}\n"
+            f"Thumbnail URL: {thumb_url}\n"
+        )
+        contents.append(types.Part.from_bytes(data=img_bytes, mime_type=mime_type))
+
+    thumbnail_schema = types.Schema(
+        type=types.Type.OBJECT,
+        required=["analyzed_count", "patterns_summary", "key_takeaways", "thumbnails"],
+        properties={
+            "analyzed_count": types.Schema(type=types.Type.INTEGER),
+            "patterns_summary": types.Schema(type=types.Type.STRING),
+            "key_takeaways": types.Schema(type=types.Type.ARRAY, items=types.Schema(type=types.Type.STRING)),
+            "thumbnails": types.Schema(
+                type=types.Type.ARRAY,
+                items=types.Schema(
+                    type=types.Type.OBJECT,
+                    required=[
+                        "video_title",
+                        "channel",
+                        "views",
+                        "video_url",
+                        "thumbnail_url",
+                        "composition",
+                        "face_and_emotion",
+                        "text_style",
+                        "colors",
+                        "background",
+                        "standout_factor",
+                    ],
+                    properties={
+                        "video_title": types.Schema(type=types.Type.STRING),
+                        "channel": types.Schema(type=types.Type.STRING),
+                        "views": types.Schema(type=types.Type.INTEGER),
+                        "video_url": types.Schema(type=types.Type.STRING),
+                        "thumbnail_url": types.Schema(type=types.Type.STRING),
+                        "composition": types.Schema(type=types.Type.STRING),
+                        "face_and_emotion": types.Schema(type=types.Type.STRING),
+                        "text_style": types.Schema(type=types.Type.STRING),
+                        "colors": types.Schema(type=types.Type.STRING),
+                        "background": types.Schema(type=types.Type.STRING),
+                        "standout_factor": types.Schema(type=types.Type.STRING),
+                    },
+                ),
+            ),
+        },
+    )
+
+    try:
+        result = generate_json_with_retry(
+            client=client,
+            model=model,
+            contents=contents,
+            config=types.GenerateContentConfig(
+                response_mime_type="application/json",
+                response_schema=thumbnail_schema,
+                temperature=0.3,
+                max_output_tokens=16000,
+            ),
+            json_retries=2,
+        )
+    except Exception as exc:
+        logger.warning("Gemini thumbnail visual analysis failed: %s", exc)
+        return {}
+
+    verified_thumbs: list[dict[str, Any]] = []
+    seen_thumbs: set[str] = set()
+    for entry in result.get("thumbnails", []) or []:
+        t_url = (entry.get("thumbnail_url") or "").strip()
+        v_url = (entry.get("video_url") or "").strip()
+        if t_url in valid_thumb_urls and t_url not in seen_thumbs:
+            seen_thumbs.add(t_url)
+            if v_url not in valid_video_urls:
+                v_url = next((it.url for it, _, _ in downloaded if it.image_url == t_url), "")
+            entry["thumbnail_url"] = t_url
+            entry["video_url"] = v_url
+            verified_thumbs.append(entry)
+
+    result["analyzed_count"] = len(downloaded)
+    result["thumbnails"] = verified_thumbs
+    logger.info(
+        "Thumbnail analysis complete: analyzed %d images, %d detailed breakdowns verified.",
+        len(downloaded),
+        len(verified_thumbs),
+    )
+    return result
 
 
 def run_pass1_dossier(
@@ -2308,6 +2498,20 @@ def main() -> None:
         week_label=week_label,
         days_back=days_back,
     )
+
+    # Multimodal Thumbnail Analysis (top 15-20 YouTube videos)
+    thumbnail_analysis = analyze_youtube_thumbnails(
+        client=client,
+        model=gemini_model,
+        items=items,
+        week_label=week_label,
+    )
+    if thumbnail_analysis:
+        dossier["thumbnail_analysis"] = thumbnail_analysis
+        for thumb_entry in thumbnail_analysis.get("thumbnails", []):
+            t_url = (thumb_entry.get("thumbnail_url") or "").strip()
+            if t_url:
+                valid_image_urls.add(t_url)
 
     # Pass 2: Full Russian Issue + Teaser + Short Title
     issue = run_pass2_article(
