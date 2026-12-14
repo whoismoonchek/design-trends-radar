@@ -45,9 +45,9 @@ jobs:
         run: |
           git config user.name "${GIT_AUTHOR_NAME}"
           git config user.email "${GIT_AUTHOR_EMAIL}"
-          git add archive/ README.md
+          git add archive/ data/ README.md
           if git diff --cached --quiet; then
-            echo "No changes in archive/ or README.md to commit."
+            echo "No changes in archive/, data/, or README.md to commit."
           else
             git commit -m "Weekly digest: $(date -u +%G-W%V)"
             git pull --rebase

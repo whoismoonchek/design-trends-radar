@@ -50,7 +50,12 @@ except ImportError:  # pragma: no cover
 BASE_DIR = Path(__file__).resolve().parent
 SOURCES_PATH = BASE_DIR / "sources.json"
 ARCHIVE_DIR = BASE_DIR / "archive"
+DATA_DIR = BASE_DIR / "data"
+SOCIAL_SIZES_PATH = DATA_DIR / "social_sizes.json"
 README_PATH = BASE_DIR / "README.md"
+
+CROPDEN_JSON_URL = "https://cropden.com/data/social-media-image-sizes.json"
+CROPDEN_PAGE_URL = "https://cropden.com/social-media-image-sizes"
 
 ARCHIVE_START_MARKER = "<!-- ARCHIVE_LIST_START -->"
 ARCHIVE_END_MARKER = "<!-- ARCHIVE_LIST_END -->"
@@ -118,17 +123,33 @@ class CollectionStats:
     youtube_ok: int = 0
     youtube_search_total: int = 0
     youtube_search_ok: int = 0
+    social_sizes_total: int = 0
+    social_sizes_ok: int = 0
     reddit_total: int = 0
     reddit_ok: int = 0
     items_count: int = 0
 
     @property
     def sources_ok(self) -> int:
-        return self.rss_ok + self.google_news_ok + self.youtube_ok + self.youtube_search_ok + self.reddit_ok
+        return (
+            self.rss_ok
+            + self.google_news_ok
+            + self.youtube_ok
+            + self.youtube_search_ok
+            + self.social_sizes_ok
+            + self.reddit_ok
+        )
 
     @property
     def sources_total(self) -> int:
-        return self.rss_total + self.google_news_total + self.youtube_total + self.youtube_search_total + self.reddit_total
+        return (
+            self.rss_total
+            + self.google_news_total
+            + self.youtube_total
+            + self.youtube_search_total
+            + self.social_sizes_total
+            + self.reddit_total
+        )
 
     def format_breakdown(self) -> str:
         parts: list[str] = []
@@ -140,6 +161,8 @@ class CollectionStats:
             parts.append(f"YouTube: {self.youtube_ok}")
         if self.youtube_search_total > 0:
             parts.append(f"YouTube Search: {self.youtube_search_ok}")
+        if self.social_sizes_total > 0:
+            parts.append(f"CropDen: {self.social_sizes_ok}")
         if self.reddit_total > 0:
             parts.append(f"Reddit: {self.reddit_ok}")
         return ", ".join(parts)
@@ -887,6 +910,168 @@ def collect_youtube_search(
             collected_for_query += 1
 
         logger.info("YouTube Search [%s]: collected %d videos", query, collected_for_query)
+
+    return items
+
+
+def _localized_label(val: Any, fallback: str = "") -> str:
+    if isinstance(val, dict):
+        return str(val.get("en") or next(iter(val.values()), fallback))
+    if isinstance(val, str) and val.strip():
+        return val.strip()
+    return fallback
+
+
+def diff_social_sizes(old_data: dict[str, Any], new_data: dict[str, Any]) -> tuple[list[str], list[str]]:
+    """Compare two CropDen snapshots and return (human-readable changes, affected platforms)."""
+    old_groups = {
+        g.get("id"): g for g in (old_data.get("groups") or []) if isinstance(g, dict) and g.get("id")
+    }
+    new_groups = {
+        g.get("id"): g for g in (new_data.get("groups") or []) if isinstance(g, dict) and g.get("id")
+    }
+
+    changes: list[str] = []
+    platforms: list[str] = []
+
+    def _add_platform(plat: str) -> None:
+        if plat and plat not in platforms:
+            platforms.append(plat)
+
+    for gid, ng in new_groups.items():
+        platform = str(ng.get("platform") or gid)
+        gname = _localized_label(ng.get("name"), gid)
+        if gid not in old_groups:
+            changes.append(f"{platform} ({gname}): добавлена новая группа форматов ({len(ng.get('sizes') or [])} размеров).")
+            _add_platform(platform)
+            continue
+
+        og = old_groups[gid]
+        if og.get("formats") != ng.get("formats"):
+            changes.append(f"{platform} ({gname}): изменились поддерживаемые форматы ({og.get('formats')} -> {ng.get('formats')}).")
+            _add_platform(platform)
+        if og.get("facts") != ng.get("facts"):
+            changes.append(f"{platform} ({gname}): обновились технические лимиты/ограничения платформы.")
+            _add_platform(platform)
+
+        old_sizes = {
+            s.get("id"): s for s in (og.get("sizes") or []) if isinstance(s, dict) and s.get("id")
+        }
+        new_sizes = {
+            s.get("id"): s for s in (ng.get("sizes") or []) if isinstance(s, dict) and s.get("id")
+        }
+
+        for sid, ns in new_sizes.items():
+            sname = _localized_label(ns.get("name"), sid)
+            if sid not in old_sizes:
+                changes.append(
+                    f"{platform} · {sname} ({sid}): добавлен размер {ns.get('width')}x{ns.get('height')} ({ns.get('ratio')})."
+                )
+                _add_platform(platform)
+                continue
+
+            os_item = old_sizes[sid]
+            diffs: list[str] = []
+            if (os_item.get("width"), os_item.get("height")) != (ns.get("width"), ns.get("height")):
+                diffs.append(
+                    f"размер {os_item.get('width')}x{os_item.get('height')} -> {ns.get('width')}x{ns.get('height')}"
+                )
+            if os_item.get("ratio") != ns.get("ratio"):
+                diffs.append(f"пропорции {os_item.get('ratio')} -> {ns.get('ratio')}")
+            if (os_item.get("minWidth"), os_item.get("minHeight")) != (ns.get("minWidth"), ns.get("minHeight")):
+                diffs.append(
+                    f"минимум {os_item.get('minWidth')}x{os_item.get('minHeight')} -> {ns.get('minWidth')}x{ns.get('minHeight')}"
+                )
+            if os_item.get("maxBytes") != ns.get("maxBytes"):
+                diffs.append(f"лимит веса {os_item.get('maxBytes')} -> {ns.get('maxBytes')} байт")
+            if os_item.get("recommended") != ns.get("recommended"):
+                diffs.append(f"рекомендованный формат: {os_item.get('recommended')} -> {ns.get('recommended')}")
+            if (os_item.get("zones") or []) != (ns.get("zones") or []):
+                diffs.append("обновились безопасные зоны / UI-оверлеи")
+
+            if diffs:
+                changes.append(f"{platform} · {sname} ({sid}): " + "; ".join(diffs) + ".")
+                _add_platform(platform)
+
+        for sid, os_item in old_sizes.items():
+            if sid not in new_sizes:
+                sname = _localized_label(os_item.get("name"), sid)
+                changes.append(f"{platform} · {sname} ({sid}): формат удалён из спецификации.")
+                _add_platform(platform)
+
+    for gid, og in old_groups.items():
+        if gid not in new_groups:
+            platform = str(og.get("platform") or gid)
+            gname = _localized_label(og.get("name"), gid)
+            changes.append(f"{platform} ({gname}): группа форматов удалена.")
+            _add_platform(platform)
+
+    return changes, platforms
+
+
+def collect_social_sizes(
+    stats: CollectionStats,
+    save_snapshot: bool = True,
+) -> list[ContentItem]:
+    """Fetch CropDen social media image sizes JSON, diff against data/social_sizes.json, and save snapshot."""
+    stats.social_sizes_total = 1
+    logger.info("Fetching social media sizes from CropDen (%s)", CROPDEN_JSON_URL)
+
+    try:
+        resp = requests.get(CROPDEN_JSON_URL, headers=BROWSER_HEADERS, timeout=HTTP_TIMEOUT)
+        resp.raise_for_status()
+        current_data = resp.json()
+    except Exception as exc:
+        logger.warning("CropDen social sizes fetch failed: %s", exc)
+        return []
+
+    if not isinstance(current_data, dict) or "groups" not in current_data:
+        logger.warning("CropDen response had unexpected JSON format.")
+        return []
+
+    stats.social_sizes_ok = 1
+    previous_data: dict[str, Any] | None = None
+    if SOCIAL_SIZES_PATH.exists():
+        try:
+            previous_data = json.loads(SOCIAL_SIZES_PATH.read_text(encoding="utf-8"))
+        except Exception as exc:
+            logger.warning("Failed to parse previous snapshot %s: %s", SOCIAL_SIZES_PATH, exc)
+
+    items: list[ContentItem] = []
+    if previous_data is None:
+        logger.info("No previous social sizes snapshot found; initializing baseline (%d groups).", len(current_data.get("groups") or []))
+    else:
+        changes, platforms = diff_social_sizes(previous_data, current_data)
+        if changes:
+            platforms_label = ", ".join(platforms[:5]) + (" и др." if len(platforms) > 5 else "")
+            title = f"Изменились размеры/безопасные зоны: {platforms_label}"
+            body = (
+                "Изменились размеры/безопасные зоны в спецификации соцсетей (CropDen, "
+                f"версия {current_data.get('version', 'unknown')}):\n- "
+                + "\n- ".join(changes)
+            )
+            items.append(
+                ContentItem(
+                    source_type="social_sizes",
+                    source_name="CropDen Social Sizes",
+                    title=title,
+                    url=CROPDEN_PAGE_URL,
+                    published_at=datetime.now(timezone.utc).strftime("%Y-%m-%d"),
+                    text=truncate_text(body, MAX_ARTICLE_CHARS),
+                    extra={"changes_count": len(changes), "platforms": platforms},
+                )
+            )
+            logger.info("CropDen social sizes: detected %d changes across %s", len(changes), platforms_label)
+        else:
+            logger.info("CropDen social sizes: no changes since last snapshot.")
+
+    if save_snapshot:
+        DATA_DIR.mkdir(parents=True, exist_ok=True)
+        SOCIAL_SIZES_PATH.write_text(
+            json.dumps(current_data, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
+            encoding="utf-8",
+        )
+        logger.info("Saved CropDen social sizes snapshot to %s", SOCIAL_SIZES_PATH)
 
     return items
 
@@ -1936,6 +2121,7 @@ def main() -> None:
     items.extend(collect_google_news(sources.get("news_queries", []), cutoff_dt, days_back, stats))
     items.extend(collect_youtube(sources.get("youtube", []), cutoff_dt, stats))
     items.extend(collect_youtube_search(sources.get("youtube_search", []), cutoff_dt, youtube_api_key, stats))
+    items.extend(collect_social_sizes(stats))
     items.extend(collect_reddit(sources.get("reddit", []), cutoff_dt, stats))
 
     stats.items_count = len(items)
