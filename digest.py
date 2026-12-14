@@ -94,7 +94,7 @@ MAX_CORPUS_CHARS = 240_000
 SPONSORED_KEYWORDS = ("sponsored", "partner-content", "advertorial", "paid-post")
 RELEVANCE_MIN_SCORE = 6
 MAX_ITEMS_PER_SOURCE_AFTER_FILTER = 4
-FILTER_BATCH_SIZE = 80
+FILTER_BATCH_SIZE = 300
 
 PROJECT_GOAL = (
     "Читатель — начинающий графический дизайнер из Польши, готовится искать работу "
@@ -1816,9 +1816,11 @@ def filter_relevant_items(
             "kept_by_source": Counter(),
         }
 
+    num_batches = (len(candidates) + FILTER_BATCH_SIZE - 1) // FILTER_BATCH_SIZE
     logger.info(
-        "Running Gemini relevance filter on %d items (dropped %d sponsored immediately) with model %s...",
+        "Running Gemini relevance filter on %d items in %d request(s) (dropped %d sponsored immediately) with model %s...",
         len(candidates),
+        num_batches,
         len(sponsored_dropped),
         model,
     )
@@ -1877,7 +1879,7 @@ def filter_relevant_items(
                 response_mime_type="application/json",
                 response_schema=scores_schema,
                 temperature=0.1,
-                max_output_tokens=8192,
+                max_output_tokens=16384,
             ),
             json_retries=2,
         )
