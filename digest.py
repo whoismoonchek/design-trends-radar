@@ -2236,6 +2236,108 @@ def trim_teaser(teaser: str, max_len: int = 900) -> str:
     return cut.rsplit(" ", 1)[0].strip() + "…"
 
 
+ARTICLE_LINK_SCAN_RE = re.compile(
+    r"!\[[^\]]*\]\(https?://[^)\s]+\)"          # image -> skip
+    r"|\[([^\]]+)\]\((https?://[^)\s]+)\)"       # [label](url)
+    r"|(?<![(\[\"'])(https?://[^\s<>)\]]+)"      # bare url
+)
+YOUTUBE_URL_VID_RE = re.compile(
+    r"(?:youtube\.com/(?:watch\?(?:[^)\s]*&)?v=|shorts/|live/|embed/)|youtu\.be/)([a-zA-Z0-9_-]{11})",
+    re.I,
+)
+
+
+def _extract_youtube_video_id(url: str) -> str | None:
+    if not url:
+        return None
+    match = YOUTUBE_URL_VID_RE.search(url)
+    return match.group(1) if match else None
+
+
+def _index_items_for_links(items: list[ContentItem]) -> tuple[dict[str, ContentItem], dict[str, ContentItem]]:
+    by_url: dict[str, ContentItem] = {}
+    by_yt_id: dict[str, ContentItem] = {}
+    for item in items:
+        if not item.url:
+            continue
+        url_key = item.url.strip()
+        by_url.setdefault(url_key, item)
+        by_url.setdefault(url_key.rstrip("/"), item)
+        vid = str(item.extra.get("video_id") or "") or _extract_youtube_video_id(url_key)
+        if vid:
+            by_yt_id.setdefault(vid, item)
+    return by_url, by_yt_id
+
+
+def _format_item_source_label(item: ContentItem | None, url: str) -> str:
+    if item is not None:
+        if item.source_type == "google_news":
+            pub = clean_whitespace(str(item.extra.get("publisher") or ""))
+            if pub:
+                return pub
+        if item.source_type == "youtube_search":
+            ch = clean_whitespace(str(item.extra.get("channel") or ""))
+            if ch:
+                return f"YouTube ({ch})"
+        if item.source_name:
+            return item.source_name
+    host = (urlparse(url).netloc or "").lower().removeprefix("www.")
+    return host or "источник"
+
+
+def _escape_md_link_label(label: str) -> str:
+    return clean_whitespace(label).replace("[", "(").replace("]", ")")
+
+
+def strip_generated_links_section(article_md: str) -> str:
+    """Remove any trailing '### Ссылки' section if the LLM included one despite instructions."""
+    pattern = re.compile(r"(?:\n+---\s*)?\n+#{2,4}\s+Ссылки\b[\s\S]*$", flags=re.I)
+    return pattern.sub("", article_md).rstrip()
+
+
+def append_links_section(article_md: str, items: list[ContentItem]) -> str:
+    """Collect all unique links from article text in order of appearance and append '### Ссылки'."""
+    body = strip_generated_links_section(article_md)
+    by_url, by_yt_id = _index_items_for_links(items)
+
+    seen_keys: set[str] = set()
+    link_lines: list[str] = []
+
+    for match in ARTICLE_LINK_SCAN_RE.finditer(body):
+        md_label, md_url, bare_url = match.group(1), match.group(2), match.group(3)
+        if md_url:
+            raw_url = md_url.strip()
+            fallback_label = clean_whitespace(md_label or "")
+        elif bare_url:
+            raw_url = bare_url.strip().rstrip(".,;:!?")
+            fallback_label = raw_url
+        else:
+            continue
+
+        if not raw_url.startswith(("http://", "https://")):
+            continue
+
+        yt_id = _extract_youtube_video_id(raw_url)
+        dedup_key = f"yt:{yt_id}" if yt_id else raw_url.rstrip("/")
+        if dedup_key in seen_keys:
+            continue
+        seen_keys.add(dedup_key)
+
+        matched = by_url.get(raw_url) or by_url.get(raw_url.rstrip("/"))
+        if matched is None and yt_id:
+            matched = by_yt_id.get(yt_id)
+
+        title = matched.title if (matched and matched.title) else (fallback_label or raw_url)
+        safe_title = _escape_md_link_label(title)
+        source_label = _format_item_source_label(matched, raw_url)
+        link_lines.append(f"- [{safe_title}]({raw_url}) — {source_label}")
+
+    if not link_lines:
+        return body
+
+    return f"{body}\n\n---\n\n### Ссылки\n\n" + "\n".join(link_lines)
+
+
 def run_pass2_article(
     client: genai.Client,
     model: str,
@@ -2243,6 +2345,7 @@ def run_pass2_article(
     valid_image_urls: set[str],
     week_label: str,
     stats: CollectionStats,
+    items: list[ContentItem] | None = None,
 ) -> dict[str, str]:
     logger.info("Running Gemini Pass 2 (longform Russian issue generation) with model %s...", model)
 
@@ -2271,9 +2374,9 @@ def run_pass2_article(
 7. `### 3D и Blender` — релизы Blender, приёмы, 3D в превью и баннерах.
 8. `### Для собеседования` — один кейс или спор недели: суть, аргументы «за» и «против», и как коротко, уверенно высказать своё мнение на интервью на позицию junior graphic designer.
 9. `### Попробуй на этой неделе` — 2–3 конкретных упражнения по темам недели, результат которых можно положить в портфолио.
-10. `### Ссылки` — 6–10 лучших материалов недели в формате `- [Название](URL) — почему стоит открыть`.
 
 КРИТИЧЕСКИЕ ПРАВИЛА:
+- **Не пиши раздел `### Ссылки`** — скрипт автоматически соберёт его в конце статьи из всех ссылок, которые ты вставишь в текст.
 - **Нет материала для раздела — пропусти раздел, не выдумывай.** Не создавай пустые разделы и не натягивай сторонние темы ради галочки.
 - Объясняй механику и практическую пользу: зачем это нужно бизнесу/клиенту и как конкретно применить в превью, обложках, баннерах, e-commerce или портфолио.
 - Обязательно используй:
@@ -2317,6 +2420,7 @@ def run_pass2_article(
     title = clean_whitespace(result.get("title", f"Design Trends Radar — {week_label}"))
     teaser = trim_teaser(result.get("telegram_teaser", ""), max_len=900)
     article_md = sanitize_article_images(result.get("article_markdown", "").strip(), valid_image_urls)
+    article_md = append_links_section(article_md, items or [])
 
     logger.info(
         "Pass 2 complete: title='%s', teaser=%d chars, article=%d chars",
@@ -2950,6 +3054,7 @@ def main(argv: list[str] | None = None) -> None:
         valid_image_urls=valid_image_urls,
         week_label=week_label,
         stats=stats,
+        items=items,
     )
 
     # Publish to Telegraph (Instant View)
