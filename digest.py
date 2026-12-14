@@ -93,6 +93,7 @@ MAX_REDDIT_TEXT_CHARS = 3000
 MAX_CORPUS_CHARS = 240_000
 SPONSORED_KEYWORDS = ("sponsored", "partner-content", "advertorial", "paid-post")
 RELEVANCE_MIN_SCORE = 6
+MAX_ITEMS_PER_SOURCE_AFTER_FILTER = 4
 FILTER_BATCH_SIZE = 80
 
 PROJECT_GOAL = (
@@ -1772,8 +1773,9 @@ def filter_relevant_items(
     model: str,
     items: list[ContentItem],
     min_score: int = RELEVANCE_MIN_SCORE,
+    max_per_source: int = MAX_ITEMS_PER_SOURCE_AFTER_FILTER,
 ) -> tuple[list[ContentItem], dict[str, Any]]:
-    """Drop sponsored items immediately, then score remaining items 1-10 via Gemini and keep >= min_score."""
+    """Drop sponsored items immediately, score remaining 1-10 via Gemini, sort by score, and cap per source."""
     sponsored_dropped: list[ContentItem] = []
     candidates: list[ContentItem] = []
 
@@ -1789,8 +1791,10 @@ def filter_relevant_items(
             "total": len(items),
             "sponsored_dropped": len(sponsored_dropped),
             "low_score_dropped": 0,
+            "capped_dropped": 0,
             "kept": 0,
             "dropped_by_source": Counter(_item_bucket(i) for i in sponsored_dropped),
+            "capped_by_source": Counter(),
             "kept_by_source": Counter(),
         }
 
@@ -1867,28 +1871,50 @@ def filter_relevant_items(
             except (TypeError, ValueError):
                 continue
 
-    kept: list[ContentItem] = []
+    scored_kept: list[ContentItem] = []
     low_score_dropped: list[ContentItem] = []
 
     for idx, item in enumerate(candidates, start=1):
         score = scores_by_idx.get(idx, 0)
         item.extra["relevance_score"] = score
         if score >= min_score:
-            kept.append(item)
+            scored_kept.append(item)
         else:
             low_score_dropped.append(item)
 
+    # Sort descending by relevance_score and keep at most `max_per_source` per source/query (CropDen exempt)
+    scored_kept.sort(key=lambda it: int(it.extra.get("relevance_score", 0)), reverse=True)
+
+    kept: list[ContentItem] = []
+    capped_dropped: list[ContentItem] = []
+    per_source_counts: Counter[str] = Counter()
+
+    for item in scored_kept:
+        if item.source_type == "social_sizes":
+            kept.append(item)
+            continue
+        bucket = _item_bucket(item)
+        if per_source_counts[bucket] < max_per_source:
+            per_source_counts[bucket] += 1
+            kept.append(item)
+        else:
+            capped_dropped.append(item)
+
     dropped_by_source = Counter(_item_bucket(i) for i in (sponsored_dropped + low_score_dropped))
+    capped_by_source = Counter(_item_bucket(i) for i in capped_dropped)
     kept_by_source = Counter(_item_bucket(i) for i in kept)
     dropped_by_type = Counter(i.source_type for i in (sponsored_dropped + low_score_dropped))
 
     logger.info(
-        "Relevance filter complete: kept %d/%d items (score >= %d); dropped %d sponsored, %d low-score.",
+        "Relevance filter complete: kept %d/%d items (score >= %d, max %d/source); "
+        "dropped %d sponsored, %d low-score, %d trimmed by per-source limit.",
         len(kept),
         len(items),
         min_score,
+        max_per_source,
         len(sponsored_dropped),
         len(low_score_dropped),
+        len(capped_dropped),
     )
     if dropped_by_type:
         type_summary = ", ".join(f"{k}: {v}" for k, v in dropped_by_type.most_common())
@@ -1896,13 +1922,18 @@ def filter_relevant_items(
     if dropped_by_source:
         src_summary = ", ".join(f"{k}: {v}" for k, v in dropped_by_source.most_common())
         logger.info("Dropped by source: %s", src_summary)
+    if capped_by_source:
+        cap_summary = ", ".join(f"{k}: {v}" for k, v in capped_by_source.most_common())
+        logger.info("Trimmed by per-source limit (max %d): %s", max_per_source, cap_summary)
 
     report = {
         "total": len(items),
         "sponsored_dropped": len(sponsored_dropped),
         "low_score_dropped": len(low_score_dropped),
+        "capped_dropped": len(capped_dropped),
         "kept": len(kept),
         "dropped_by_source": dropped_by_source,
+        "capped_by_source": capped_by_source,
         "kept_by_source": kept_by_source,
     }
     return kept, report
@@ -2755,11 +2786,12 @@ def print_dry_run_report(
             lines.append(f"  - {stype}: collected={c}, kept={k}")
 
     lines.append("\n[Overall]")
-    lines.append(f"  Sources OK:        {stats.sources_ok}/{stats.sources_total} ({stats.format_breakdown() or 'none'})")
-    lines.append(f"  Total collected:   {filter_report['total']}")
-    lines.append(f"  Dropped sponsored: {filter_report['sponsored_dropped']}")
-    lines.append(f"  Dropped score < {RELEVANCE_MIN_SCORE}: {filter_report['low_score_dropped']}")
-    lines.append(f"  Kept (score >= {RELEVANCE_MIN_SCORE}): {filter_report['kept']}")
+    lines.append(f"  Sources OK:         {stats.sources_ok}/{stats.sources_total} ({stats.format_breakdown() or 'none'})")
+    lines.append(f"  Total collected:    {filter_report['total']}")
+    lines.append(f"  Dropped sponsored:  {filter_report['sponsored_dropped']}")
+    lines.append(f"  Dropped score < {RELEVANCE_MIN_SCORE}:  {filter_report['low_score_dropped']}")
+    lines.append(f"  Trimmed (> {MAX_ITEMS_PER_SOURCE_AFTER_FILTER}/src):  {filter_report.get('capped_dropped', 0)}")
+    lines.append(f"  Kept (final):       {filter_report['kept']}")
     lines.append("=" * 72 + "\n")
 
     print("\n".join(lines), flush=True)
