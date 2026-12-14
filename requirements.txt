@@ -4,3 +4,4 @@ trafilatura==2.4.0
 youtube-transcript-api==1.2.6
 requests==2.34.2
 python-dotenv==1.2.4
+googlenewsdecoder==0.2.2
