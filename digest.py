@@ -1500,6 +1500,31 @@ def parse_json_response(raw_text: str) -> dict[str, Any]:
     return json.loads(text)
 
 
+def is_daily_quota_error(err_str: str) -> bool:
+    """Return True if a Gemini 429 / RESOURCE_EXHAUSTED error indicates daily quota exhaustion."""
+    upper = err_str.upper()
+    if "429" not in err_str and "RESOURCE_EXHAUSTED" not in upper:
+        return False
+
+    lower = err_str.lower()
+    if any(marker in lower for marker in ("perday", "per day", "daily", "в сутки", "за сутки")):
+        return True
+    if re.search(r"\brpd\b", lower):
+        return True
+    if "quota" in lower and ("day" in lower or "сутки" in lower):
+        return True
+
+    # Also detect daily reset delays (>= 1 hour) in RetryInfo / message
+    if "quota" in lower or "resource_exhausted" in lower:
+        if re.search(r"retry\s+in\s+\d+h", lower):
+            return True
+        delay_match = re.search(r"retrydelay['\"]?\s*[:=]\s*['\"]?(\d+)s", lower)
+        if delay_match and int(delay_match.group(1)) >= 3600:
+            return True
+
+    return False
+
+
 def generate_with_retry(
     client: genai.Client,
     model: str,
@@ -1507,7 +1532,7 @@ def generate_with_retry(
     config: types.GenerateContentConfig,
     max_attempts: int = 5,
 ) -> Any:
-    """Call Gemini generate_content with exponential backoff on transient 503/429/5xx errors."""
+    """Call Gemini generate_content with backoff on 503/500/504 and per-minute 429; abort immediately on daily quota 429."""
     delays = [5, 15, 30, 60]
     last_exc: Exception | None = None
     for attempt in range(1, max_attempts + 1):
@@ -1520,9 +1545,14 @@ def generate_with_retry(
         except Exception as exc:
             last_exc = exc
             err_str = str(exc)
+            if is_daily_quota_error(err_str):
+                logger.error("Дневная квота Gemini исчерпана, повтори после сброса")
+                logger.debug("Gemini daily quota error details: %s", err_str[:400])
+                sys.exit(1)
+
             is_transient = any(
                 marker in err_str
-                for marker in ("503", "UNAVAILABLE", "429", "RESOURCE_EXHAUSTED", "500", "504", "DEADLINE_EXCEEDED")
+                for marker in ("503", "UNAVAILABLE", "500", "504", "DEADLINE_EXCEEDED", "429", "RESOURCE_EXHAUSTED")
             )
             if not is_transient or attempt >= max_attempts:
                 raise
