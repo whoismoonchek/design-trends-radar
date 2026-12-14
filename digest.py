@@ -1633,12 +1633,23 @@ def analyze_youtube_thumbnails(
         model,
     )
 
+    total_n = len(downloaded)
     intro_prompt = f"""Ты — опытный дизайнер YouTube-превью и арт-директор.
-Ниже {len(downloaded)} превью самых просматриваемых видео за неделю {week_label}.
+Ниже {total_n} превью самых просматриваемых видео за неделю {week_label}.
 
 Проанализируй визуальные приёмы на этих превью с точки зрения практикующего начинающего графического дизайнера, который делает превью для YouTube и обложки для соцсетей.
 
-Для каждого наиболее показательного превью (выбери 6–10 самых интересных и разнообразных примеров, обязательно включив топ по просмотрам) разбери:
+ШАГ 1 — СНАЧАЛА ОБЩИЕ ЗАКОНОМЕРНОСТИ ПО ВСЕМ {total_n} ПРЕВЬЮ (с точным счётом «X из {total_n}»):
+Заполни объект `overall_patterns` и `patterns_summary`, внимательно посчитав показатели по ВСЕМ {total_n} отправленным изображениям:
+- `faces_count` — у скольких из {total_n} превью есть лицо/персонаж (точное число из {total_n}) и какие эмоции преобладают.
+- `text_stats` — среднее число слов в тексте на превью, у скольких из {total_n} текста нет вообще, как чаще оформляют текст (обводка, тень, плашка).
+- `common_colors_and_fonts` — самые частые цвета/контрастные сочетания и шрифты/начертания (с указанием количества из {total_n}).
+- `typical_composition` — типичная композиция и решение фона среди всех {total_n} превью (с указанием количества из {total_n}).
+- `patterns_summary` — цельная сводка общих закономерностей по всем {total_n} превью с цифрами «X из {total_n}».
+- `key_takeaways` — 3–5 конкретных приёмов, которые дизайнер может повторить уже на этой неделе.
+
+ШАГ 2 — И ТОЛЬКО ПОТОМ 2–3 ПОКАЗАТЕЛЬНЫХ ПРИМЕРА (`thumbnails`):
+Выбери ровно 2–3 самых показательных и разнообразных превью (включая топ по просмотрам), которые лучше всего иллюстрируют найденные закономерности, и для каждого разбери:
 1. `composition` — композиция, сетка, расположение фокуса и баланс в кадре.
 2. `face_and_emotion` — есть ли лицо/персонаж, какая эмоция, взгляд, масштаб, или чем заменили лицо.
 3. `text_style` — текст на превью: сколько слов (или без текста), какой шрифт/начертание, обводка/тень/плашка, читаемость в малом масштабе.
@@ -1646,12 +1657,9 @@ def analyze_youtube_thumbnails(
 5. `background` — как решён фон (размытие, градиент, сцена, 3D, вырезка).
 6. `standout_factor` — что именно заставляет глаз зацепиться за это превью в ленте YouTube.
 
-Также дай:
-- `patterns_summary` — общую сводку повторяющихся визуальных паттернов среди всех {len(downloaded)} превью (что реально работает сейчас).
-- `key_takeaways` — 3–5 конкретных приёмов, которые дизайнер может повторить уже на этой неделе.
-
 КРИТИЧЕСКИ ВАЖНО:
 - Пиши на русском языке, простым практическим языком без воды.
+- Считай честно по фактическим изображениям — не придумывай цифры.
 - Поля `thumbnail_url` и `video_url` копируй СТРОГО символ в символ из подписей к изображениям ниже, ничего не придумывай.
 """
 
@@ -1678,9 +1686,19 @@ def analyze_youtube_thumbnails(
 
     thumbnail_schema = types.Schema(
         type=types.Type.OBJECT,
-        required=["analyzed_count", "patterns_summary", "key_takeaways", "thumbnails"],
+        required=["analyzed_count", "overall_patterns", "patterns_summary", "key_takeaways", "thumbnails"],
         properties={
             "analyzed_count": types.Schema(type=types.Type.INTEGER),
+            "overall_patterns": types.Schema(
+                type=types.Type.OBJECT,
+                required=["faces_count", "text_stats", "common_colors_and_fonts", "typical_composition"],
+                properties={
+                    "faces_count": types.Schema(type=types.Type.STRING),
+                    "text_stats": types.Schema(type=types.Type.STRING),
+                    "common_colors_and_fonts": types.Schema(type=types.Type.STRING),
+                    "typical_composition": types.Schema(type=types.Type.STRING),
+                },
+            ),
             "patterns_summary": types.Schema(type=types.Type.STRING),
             "key_takeaways": types.Schema(type=types.Type.ARRAY, items=types.Schema(type=types.Type.STRING)),
             "thumbnails": types.Schema(
@@ -1749,11 +1767,11 @@ def analyze_youtube_thumbnails(
             verified_thumbs.append(entry)
 
     result["analyzed_count"] = len(downloaded)
-    result["thumbnails"] = verified_thumbs
+    result["thumbnails"] = verified_thumbs[:3]
     logger.info(
-        "Thumbnail analysis complete: analyzed %d images, %d detailed breakdowns verified.",
+        "Thumbnail analysis complete: analyzed %d images, %d detailed examples verified.",
         len(downloaded),
-        len(verified_thumbs),
+        len(result["thumbnails"]),
     )
     return result
 
@@ -2245,7 +2263,7 @@ def run_pass2_article(
 
 СТРУКТУРА СТАТЬИ `article_markdown` (используй заголовки `###` и при необходимости подзаголовки `####`):
 1. `### Главное за неделю` — 3–5 самых важных новостей недели для начинающего графического дизайнера и почему они влияют на работу и бизнес-цели.
-2. `### Превью и YouTube` — подробный визуальный разбор из `thumbnail_analysis` (композиция, лицо и эмоция, текст: сколько слов/шрифт/обводка, цвета, фон, что выделяет в ленте) + новости YouTube/YouTube Studio из `youtube_and_thumbnails`. Обязательно вставь **2–3 картинки превью** из `thumbnail_analysis.thumbnails[].thumbnail_url` на отдельных строках в формате `![Короткая осмысленная подпись](THUMBNAIL_URL)`.
+2. `### Превью и YouTube` — **начинай раздел с общих закономерностей по всем проанализированным превью** из `thumbnail_analysis.overall_patterns` и `thumbnail_analysis.patterns_summary` (у скольких из N есть лицо, среднее число слов в тексте, частые цвета и шрифты, типичная композиция — обязательно с количеством из N). Только после общих закономерностей разбери **2–3 конкретных примера** из `thumbnail_analysis.thumbnails` (вставь их картинки на отдельных строках в формате `![Короткая осмысленная подпись](THUMBNAIL_URL)`) и добавь новости YouTube/YouTube Studio из `youtube_and_thumbnails`.
 3. `### Соцсети и реклама` — форматы, фичи Instagram, TikTok, YouTube Shorts, Meta Ads, рекламные креативы, e-commerce графика; если есть изменения размеров или безопасных зон из `collect_social_sizes` (CropDen) — обязательно разбери их отдельно.
 4. `### ИИ для дизайнера` — что вышло, что умеет, бесплатно ли / условия доступа (только если указано в досье, иначе честно скажи, что условия не уточняются), стоит ли пробовать джуниору.
 5. `### Adobe, Figma, Canva` — что обновилось в Photoshop, Illustrator, InDesign, Figma, Canva и как это ускоряет повседневную работу.
