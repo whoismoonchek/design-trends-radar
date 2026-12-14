@@ -2289,6 +2289,94 @@ def _escape_md_link_label(label: str) -> str:
     return clean_whitespace(label).replace("[", "(").replace("]", ")")
 
 
+GENERIC_YT_LABELS = {
+    "youtube",
+    "video",
+    "watch",
+    "link",
+    "видео",
+    "ролик",
+    "ссылка",
+    "тут",
+    "здесь",
+    "смотреть",
+    "посмотреть",
+}
+
+
+def _is_bare_or_generic_yt_label(label: str) -> bool:
+    norm = clean_whitespace(label).lower().strip("«»\"'()[].,:;!?")
+    if not norm:
+        return True
+    if norm in GENERIC_YT_LABELS:
+        return True
+    if norm.startswith(("http://", "https://", "www.youtube.", "youtube.com", "youtu.be", "m.youtube.")):
+        return True
+    if _extract_youtube_video_id(norm):
+        return True
+    return False
+
+
+def format_youtube_links(
+    article_md: str,
+    items: list[ContentItem],
+    dossier: dict[str, Any] | None = None,
+) -> str:
+    """Ensure YouTube links in the article use the video title instead of bare URLs or generic labels."""
+    by_url, by_yt_id = _index_items_for_links(items)
+
+    # Secondary title map from thumbnail_analysis in dossier
+    extra_titles_by_yt_id: dict[str, str] = {}
+    if isinstance(dossier, dict):
+        thumb_block = dossier.get("thumbnail_analysis") or {}
+        if isinstance(thumb_block, dict):
+            for entry in thumb_block.get("thumbnails") or []:
+                if not isinstance(entry, dict):
+                    continue
+                v_url = str(entry.get("video_url") or "").strip()
+                v_title = clean_whitespace(str(entry.get("video_title") or ""))
+                vid = _extract_youtube_video_id(v_url)
+                if vid and v_title:
+                    extra_titles_by_yt_id.setdefault(vid, v_title)
+
+    def _resolve_yt_title(url: str) -> str | None:
+        yt_id = _extract_youtube_video_id(url)
+        matched = by_url.get(url) or by_url.get(url.rstrip("/"))
+        if matched is None and yt_id:
+            matched = by_yt_id.get(yt_id)
+        if matched and matched.title:
+            return matched.title
+        if yt_id and yt_id in extra_titles_by_yt_id:
+            return extra_titles_by_yt_id[yt_id]
+        return None
+
+    def _replace(match: re.Match[str]) -> str:
+        md_label, md_url, bare_url = match.group(1), match.group(2), match.group(3)
+        if md_url:
+            clean_url = md_url.strip()
+            if not _extract_youtube_video_id(clean_url):
+                return match.group(0)
+            if not _is_bare_or_generic_yt_label(md_label or ""):
+                return match.group(0)
+            yt_title = _resolve_yt_title(clean_url)
+            if not yt_title:
+                return match.group(0)
+            return f"[{_escape_md_link_label(yt_title)}]({clean_url})"
+
+        if bare_url:
+            stripped = bare_url.rstrip(".,;:!?")
+            trailing = bare_url[len(stripped):]
+            if not _extract_youtube_video_id(stripped):
+                return match.group(0)
+            yt_title = _resolve_yt_title(stripped)
+            label = _escape_md_link_label(yt_title) if yt_title else "YouTube"
+            return f"[{label}]({stripped}){trailing}"
+
+        return match.group(0)
+
+    return ARTICLE_LINK_SCAN_RE.sub(_replace, article_md)
+
+
 def strip_generated_links_section(article_md: str) -> str:
     """Remove any trailing '### Ссылки' section if the LLM included one despite instructions."""
     pattern = re.compile(r"(?:\n+---\s*)?\n+#{2,4}\s+Ссылки\b[\s\S]*$", flags=re.I)
@@ -2383,6 +2471,7 @@ def run_pass2_article(
   - Заголовки `###` и `####` (не используй `#` или `##`, чтобы идеально рендерилось в Telegraph Instant View).
   - Редакционные цитаты и ключевые выводы в формате `> вывод`.
   - Живые ссылки `[текст](https://...)` строго из досье.
+  - Ссылки на YouTube в статье всегда оформляй с названием видео в тексте ссылки (например, `в ролике [Название видео](https://www.youtube.com/watch?v=...)`), никогда не вставляй голый URL YouTube или пустые подписи вроде `[видео]` / `[ссылка]`.
   - Картинки из `thumbnail_analysis.thumbnails[].thumbnail_url` (2–3 в разделе «Превью и YouTube») и `verified_images` на отдельных строках в формате `![Короткая осмысленная подпись](IMAGE_URL)`. НЕ выдумывай другие Image URL!
   - Списки (`- `), жирные акценты (`**...**`), разделители (`---`).
 - Тон: умный, ясный, практический, без воды, канцелярита и ИИ-клише («в современном быстро меняющемся мире» и т.п.).
@@ -2420,6 +2509,7 @@ def run_pass2_article(
     title = clean_whitespace(result.get("title", f"Design Trends Radar — {week_label}"))
     teaser = trim_teaser(result.get("telegram_teaser", ""), max_len=900)
     article_md = sanitize_article_images(result.get("article_markdown", "").strip(), valid_image_urls)
+    article_md = format_youtube_links(article_md, items or [], dossier=dossier)
     article_md = append_links_section(article_md, items or [])
 
     logger.info(
