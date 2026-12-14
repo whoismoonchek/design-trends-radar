@@ -1,52 +1,48 @@
 {
   "rss": [
     {
-      "name": "Abduzeedo",
-      "url": "https://abduzeedo.com/rss.xml"
-    },
-    {
-      "name": "Creative Bloq",
-      "url": "https://www.creativebloq.com/feeds/all"
-    },
-    {
-      "name": "It's Nice That",
-      "url": "https://feeds2.feedburner.com/itsnicethat/SlXC"
-    },
-    {
-      "name": "Creative Boom",
-      "url": "https://www.creativeboom.com/feed/"
+      "name": "Tubefilter",
+      "url": "https://www.tubefilter.com/feed/"
     },
     {
       "name": "Social Media Today",
       "url": "https://www.socialmediatoday.com/feeds/news/"
     },
     {
-      "name": "Tubefilter",
-      "url": "https://www.tubefilter.com/feed/"
-    },
-    {
-      "name": "The Brand Identity",
-      "url": "https://the-brandidentity.com/feed/"
-    },
-    {
-      "name": "Awwwards Blog",
-      "url": "https://www.awwwards.com/blog/feed/"
-    },
-    {
-      "name": "Figma Blog",
-      "url": "https://www.figma.com/blog/feed/atom.xml"
+      "name": "Creative Bloq",
+      "url": "https://www.creativebloq.com/feeds/all"
     },
     {
       "name": "Adobe Blog",
       "url": "https://blog.adobe.com/en/publish/rss.xml"
     },
     {
+      "name": "Figma Blog",
+      "url": "https://www.figma.com/blog/feed/atom.xml"
+    },
+    {
       "name": "BlenderNation",
       "url": "https://www.blendernation.com/feed/"
     },
     {
-      "name": "Nielsen Norman Group",
-      "url": "https://www.nngroup.com/feed/rss/"
+      "name": "YouTube Official Blog",
+      "url": "https://blog.youtube/rss/"
+    },
+    {
+      "name": "The Decoder",
+      "url": "https://the-decoder.com/feed/"
+    },
+    {
+      "name": "Later Blog",
+      "url": "https://later.com/rss.xml"
+    },
+    {
+      "name": "Buffer Blog",
+      "url": "https://buffer.com/resources/rss/"
+    },
+    {
+      "name": "Blender.org News",
+      "url": "https://www.blender.org/feed/"
     }
   ],
   "youtube": [
@@ -60,13 +56,51 @@
       "handle": "@paddygalloway8780"
     },
     {
-      "handle": "@Texturelabs"
-    },
-    {
       "handle": "@PiXimperfect"
     },
     {
-      "handle": "@BennyProductions"
+      "handle": "@YouTubeInsider"
+    },
+    {
+      "handle": "@vidIQ"
+    },
+    {
+      "handle": "@SatoriGraphics"
+    },
+    {
+      "handle": "@BenMarriott"
+    },
+    {
+      "handle": "@blenderguru"
+    },
+    {
+      "handle": "@TheDucky3D"
     }
+  ],
+  "news_queries": [
+    "YouTube thumbnail",
+    "YouTube Studio new feature",
+    "Instagram new feature",
+    "TikTok new feature",
+    "Meta ads creative",
+    "Photoshop new feature",
+    "Illustrator new feature",
+    "After Effects update",
+    "Canva AI",
+    "Adobe Firefly",
+    "Midjourney",
+    "Nano Banana",
+    "AI image generator new model",
+    "Figma AI",
+    "Blender release",
+    "graphic design trends 2027",
+    "Pantone color of the year"
+  ],
+  "youtube_search": [
+    "thumbnail design",
+    "photoshop new features",
+    "after effects social media animation",
+    "blender motion graphics",
+    "AI image generation for designers"
   ]
 }
