@@ -58,6 +58,7 @@ README_PATH = BASE_DIR / "README.md"
 
 CROPDEN_JSON_URL = "https://cropden.com/data/social-media-image-sizes.json"
 CROPDEN_PAGE_URL = "https://cropden.com/social-media-image-sizes"
+GITHUB_ARCHIVE_BASE_URL = "https://github.com/whoismoonchek/design-trends-radar/blob/main/archive"
 PRODUCT_HUNT_GRAPHQL_URL = "https://api.producthunt.com/v2/api/graphql"
 PRODUCT_HUNT_TOPICS = ("design", "artificial-intelligence", "productivity")
 PRODUCT_HUNT_VISUAL_RE = re.compile(
@@ -2856,11 +2857,20 @@ def send_telegram_digest(
     title: str,
     teaser: str,
     stats: CollectionStats,
-    telegraph_url: str,
+    telegraph_url: str | None = None,
+    fallback_url: str | None = None,
 ) -> None:
     safe_title = html.escape(title)
     safe_teaser = format_teaser_for_telegram_html(teaser)
-    safe_url = html.escape(telegraph_url, quote=True)
+
+    if telegraph_url:
+        safe_url = html.escape(telegraph_url, quote=True)
+        link_line = f'📖 <a href="{safe_url}">Читать полный выпуск в Telegraph (Instant View)</a>'
+    elif fallback_url:
+        safe_url = html.escape(fallback_url, quote=True)
+        link_line = f'📖 <a href="{safe_url}">Читать полный выпуск в архиве на GitHub</a>'
+    else:
+        raise ValueError("Either telegraph_url or fallback_url must be provided for Telegram digest.")
 
     breakdown = stats.format_breakdown()
     breakdown_str = f" ({breakdown})" if breakdown else ""
@@ -2872,7 +2882,7 @@ def send_telegram_digest(
         f"📊 Обработано источников: <b>{stats.sources_ok}/{stats.sources_total}</b>"
         f"{breakdown_str} · "
         f"материалов: <b>{stats.items_count}</b>\n"
-        f"📖 <a href=\"{safe_url}\">Читать полный выпуск в Telegraph (Instant View)</a>"
+        f"{link_line}"
     )
 
     api_url = f"https://api.telegram.org/bot{bot_token}/sendMessage"
@@ -2902,8 +2912,8 @@ def save_archive_and_update_readme(
     title: str,
     teaser: str,
     article_markdown: str,
-    telegraph_url: str,
     stats: CollectionStats,
+    telegraph_url: str | None = None,
 ) -> Path:
     ARCHIVE_DIR.mkdir(parents=True, exist_ok=True)
     now_utc = datetime.now(timezone.utc)
@@ -2917,12 +2927,13 @@ def save_archive_and_update_readme(
 
     breakdown = stats.format_breakdown()
     breakdown_str = f" ({breakdown})" if breakdown else ""
+    telegraph_meta_line = f"- **Telegraph:** {telegraph_url}\n" if telegraph_url else ""
 
     archive_content = (
         f"# {title}\n\n"
         f"- **Выпуск:** {archive_stem}\n"
         f"- **Дата публикации:** {today_str} (UTC)\n"
-        f"- **Telegraph:** {telegraph_url}\n"
+        f"{telegraph_meta_line}"
         f"- **Обработано источников:** {stats.sources_ok}/{stats.sources_total}"
         f"{breakdown_str}, "
         f"материалов: {stats.items_count}\n\n"
@@ -2934,10 +2945,13 @@ def save_archive_and_update_readme(
     archive_file.write_text(archive_content, encoding="utf-8")
     logger.info("Saved archive issue to %s", archive_file)
 
-    entry_line = (
-        f"- **[{archive_stem} — {title}](archive/{archive_stem}.md)** "
-        f"· [Telegraph]({telegraph_url}) · {today_str}"
-    )
+    if telegraph_url:
+        entry_line = (
+            f"- **[{archive_stem} — {title}](archive/{archive_stem}.md)** "
+            f"· [Telegraph]({telegraph_url}) · {today_str}"
+        )
+    else:
+        entry_line = f"- **[{archive_stem} — {title}](archive/{archive_stem}.md)** · {today_str}"
 
     if not README_PATH.exists():
         readme_text = (
@@ -2978,6 +2992,40 @@ def save_archive_and_update_readme(
     README_PATH.write_text(updated_readme, encoding="utf-8")
     logger.info("Updated README.md with link to archive/%s.md", archive_stem)
     return archive_file
+
+
+def attach_telegraph_url_to_archive_and_readme(archive_file: Path, telegraph_url: str) -> None:
+    """Add the Telegraph URL into the already-saved archive file and its README.md entry."""
+    if not telegraph_url:
+        return
+
+    if archive_file.exists():
+        content = archive_file.read_text(encoding="utf-8")
+        if "- **Telegraph:**" not in content:
+            updated_content = re.sub(
+                r"(- \*\*Дата публикации:\*\*[^\n]+\n)",
+                rf"\1- **Telegraph:** {telegraph_url}\n",
+                content,
+                count=1,
+            )
+            archive_file.write_text(updated_content, encoding="utf-8")
+
+    if README_PATH.exists():
+        readme_text = README_PATH.read_text(encoding="utf-8")
+        target_ref = f"](archive/{archive_file.name})**"
+        updated_lines: list[str] = []
+        changed = False
+        for line in readme_text.splitlines():
+            if target_ref in line and "[Telegraph](" not in line:
+                parts = line.rsplit(" · ", 1)
+                if len(parts) == 2:
+                    line = f"{parts[0]} · [Telegraph]({telegraph_url}) · {parts[1]}"
+                    changed = True
+            updated_lines.append(line)
+        if changed:
+            trailing_nl = "\n" if readme_text.endswith("\n") else ""
+            README_PATH.write_text("\n".join(updated_lines) + trailing_nl, encoding="utf-8")
+            logger.info("Attached Telegraph link to archive/%s and README.md", archive_file.name)
 
 
 # ---------------------------------------------------------------------------
@@ -3213,12 +3261,31 @@ def main(argv: list[str] | None = None) -> None:
         items=items,
     )
 
-    # Publish to Telegraph (Instant View)
-    telegraph_url = publish_to_telegraph(
+    # Archive & Update README.md BEFORE Telegraph so the issue is never lost
+    archive_file = save_archive_and_update_readme(
+        week_label=week_label,
         title=issue["title"],
+        teaser=issue["telegram_teaser"],
         article_markdown=issue["article_markdown"],
-        access_token=telegraph_access_token,
+        stats=stats,
     )
+    github_archive_url = f"{GITHUB_ARCHIVE_BASE_URL}/{archive_file.name}"
+
+    # Publish to Telegraph (Instant View) with graceful fallback to GitHub archive
+    telegraph_url: str | None = None
+    try:
+        telegraph_url = publish_to_telegraph(
+            title=issue["title"],
+            article_markdown=issue["article_markdown"],
+            access_token=telegraph_access_token,
+        )
+        attach_telegraph_url_to_archive_and_readme(archive_file, telegraph_url)
+    except Exception as exc:
+        logger.warning(
+            "Telegraph publication failed (%s); sending Telegram digest with GitHub archive link (%s) instead.",
+            exc,
+            github_archive_url,
+        )
 
     # Send Telegram Digest
     send_telegram_digest(
@@ -3229,16 +3296,7 @@ def main(argv: list[str] | None = None) -> None:
         teaser=issue["telegram_teaser"],
         stats=stats,
         telegraph_url=telegraph_url,
-    )
-
-    # Archive & Update README.md
-    save_archive_and_update_readme(
-        week_label=week_label,
-        title=issue["title"],
-        teaser=issue["telegram_teaser"],
-        article_markdown=issue["article_markdown"],
-        telegraph_url=telegraph_url,
-        stats=stats,
+        fallback_url=github_archive_url,
     )
 
     logger.info("Design Trends Radar finished successfully for %s!", week_label)
