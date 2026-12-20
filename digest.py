@@ -79,6 +79,8 @@ ARCHIVE_END_MARKER = "<!-- ARCHIVE_LIST_END -->"
 
 HTTP_TIMEOUT = 20
 ARTICLE_TIMEOUT = 15
+TELEGRAPH_TIMEOUT = 30
+TELEGRAPH_RETRY_DELAYS = (10, 30, 60)
 MAX_RSS_ITEMS_PER_FEED = 8
 MAX_GNEWS_ITEMS_PER_QUERY = 5
 MAX_YT_VIDEOS_PER_CHANNEL = 5
@@ -2746,24 +2748,61 @@ def markdown_to_telegraph_nodes(md_text: str) -> list[dict[str, Any]]:
     return nodes
 
 
+def telegraph_post_with_retry(endpoint: str, payload: dict[str, Any]) -> dict[str, Any]:
+    """POST to api.telegra.ph with up to 4 attempts (pauses 10, 30, 60s) on timeouts, connection errors, and 5xx."""
+    url = f"https://api.telegra.ph/{endpoint.lstrip('/')}"
+    max_attempts = 1 + len(TELEGRAPH_RETRY_DELAYS)
+    last_exc: Exception | None = None
+
+    for attempt in range(1, max_attempts + 1):
+        try:
+            resp = requests.post(url, data=payload, timeout=TELEGRAPH_TIMEOUT)
+            if 500 <= resp.status_code < 600:
+                raise requests.exceptions.HTTPError(
+                    f"HTTP {resp.status_code} from Telegraph {endpoint}",
+                    response=resp,
+                )
+            resp.raise_for_status()
+            data = resp.json()
+            if not data.get("ok"):
+                raise RuntimeError(f"Telegraph {endpoint} failed: {data.get('error')}")
+            return data
+        except (requests.exceptions.Timeout, requests.exceptions.ConnectionError, requests.exceptions.HTTPError) as exc:
+            last_exc = exc
+            is_retryable = isinstance(exc, (requests.exceptions.Timeout, requests.exceptions.ConnectionError)) or (
+                isinstance(exc, requests.exceptions.HTTPError)
+                and exc.response is not None
+                and 500 <= exc.response.status_code < 600
+            )
+            if not is_retryable or attempt >= max_attempts:
+                raise
+            wait_sec = TELEGRAPH_RETRY_DELAYS[attempt - 1]
+            logger.warning(
+                "Telegraph %s failed on attempt %d/%d (%s). Retrying in %ds...",
+                endpoint,
+                attempt,
+                max_attempts,
+                exc,
+                wait_sec,
+            )
+            time.sleep(wait_sec)
+
+    raise last_exc  # pragma: no cover
+
+
 def ensure_telegraph_token(existing_token: str) -> str:
     token = existing_token.strip()
     if token:
         return token
 
     logger.info("TELEGRAPH_ACCESS_TOKEN is empty; creating a new Telegraph account...")
-    resp = requests.post(
-        "https://api.telegra.ph/createAccount",
-        data={
-            "short_name": "DesignRadar",
+    data = telegraph_post_with_retry(
+        "createAccount",
+        {
+            "short_name": "DesignTrendsRadar",
             "author_name": "Design Trends Radar",
         },
-        timeout=HTTP_TIMEOUT,
     )
-    resp.raise_for_status()
-    data = resp.json()
-    if not data.get("ok"):
-        raise RuntimeError(f"Telegraph createAccount failed: {data.get('error')}")
 
     new_token = data["result"]["access_token"]
     logger.info(
@@ -2783,21 +2822,16 @@ def publish_to_telegraph(title: str, article_markdown: str, access_token: str) -
         nodes.pop()
         content_json = json.dumps(nodes, ensure_ascii=False)
 
-    resp = requests.post(
-        "https://api.telegra.ph/createPage",
-        data={
+    data = telegraph_post_with_retry(
+        "createPage",
+        {
             "access_token": token,
             "title": title[:256],
             "author_name": "Design Trends Radar",
             "content": content_json,
             "return_content": "false",
         },
-        timeout=HTTP_TIMEOUT,
     )
-    resp.raise_for_status()
-    data = resp.json()
-    if not data.get("ok"):
-        raise RuntimeError(f"Telegraph createPage failed: {data.get('error')}")
 
     page_url = data["result"]["url"]
     logger.info("Published to Telegraph: %s", page_url)
