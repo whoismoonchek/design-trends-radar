@@ -2,16 +2,27 @@ name: Weekly Design Trends Radar
 
 on:
   schedule:
+    # Backup trigger (primary schedule runs via cron-job.org -> workflow_dispatch)
     - cron: '37 17 * * 0'
   workflow_dispatch:
+    inputs:
+      force:
+        description: 'Force publish even if an issue was published within the last 72 hours'
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: write
 
+concurrency:
+  group: weekly-digest
+  cancel-in-progress: false
+
 jobs:
   weekly-digest:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
 
     steps:
       - name: Checkout repository
@@ -37,6 +48,7 @@ jobs:
           TELEGRAPH_ACCESS_TOKEN: ${{ secrets.TELEGRAPH_ACCESS_TOKEN }}
           YOUTUBE_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}
           PRODUCTHUNT_TOKEN: ${{ secrets.PRODUCTHUNT_TOKEN }}
+          FORCE_RUN: ${{ inputs.force && '1' || '0' }}
           DAYS_BACK: '7'
         run: python digest.py
 
