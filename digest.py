@@ -54,7 +54,9 @@ SOURCES_PATH = BASE_DIR / "sources.json"
 ARCHIVE_DIR = BASE_DIR / "archive"
 DATA_DIR = BASE_DIR / "data"
 SOCIAL_SIZES_PATH = DATA_DIR / "social_sizes.json"
+LAST_RUN_PATH = DATA_DIR / "last_run.txt"
 README_PATH = BASE_DIR / "README.md"
+MIN_HOURS_BETWEEN_RUNS = 72
 
 CROPDEN_JSON_URL = "https://cropden.com/data/social-media-image-sizes.json"
 CROPDEN_PAGE_URL = "https://cropden.com/social-media-image-sizes"
@@ -3125,11 +3127,51 @@ def print_dry_run_report(
     print("\n".join(lines), flush=True)
 
 
+def get_recent_run_timestamp(now_utc: datetime, force_run: bool) -> str | None:
+    """Return last run ISO timestamp if published less than MIN_HOURS_BETWEEN_RUNS hours ago and not forced."""
+    if force_run or not LAST_RUN_PATH.exists():
+        return None
+    try:
+        raw = LAST_RUN_PATH.read_text(encoding="utf-8").strip()
+    except OSError as exc:
+        logger.warning("Could not read %s: %s", LAST_RUN_PATH, exc)
+        return None
+    if not raw:
+        return None
+    try:
+        last_dt = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+        if last_dt.tzinfo is None:
+            last_dt = last_dt.replace(tzinfo=timezone.utc)
+    except ValueError as exc:
+        logger.warning("Invalid ISO timestamp in %s (%r): %s", LAST_RUN_PATH, raw, exc)
+        return None
+
+    if now_utc - last_dt < timedelta(hours=MIN_HOURS_BETWEEN_RUNS):
+        return raw
+    return None
+
+
+def record_last_run(published_at: datetime | None = None) -> None:
+    """Persist the timestamp of the last successful Telegram publication in ISO format."""
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    ts = (published_at or datetime.now(timezone.utc)).isoformat(timespec="seconds")
+    LAST_RUN_PATH.write_text(ts + "\n", encoding="utf-8")
+    logger.info("Recorded last successful run timestamp in %s: %s", LAST_RUN_PATH, ts)
+
+
 def main(argv: list[str] | None = None) -> None:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     args = parse_args(argv)
     load_dotenv(BASE_DIR / ".env")
+
+    now_utc = datetime.now(timezone.utc)
+    force_run = os.getenv("FORCE_RUN", "").strip() == "1"
+    if not args.dry_run:
+        recent_ts = get_recent_run_timestamp(now_utc, force_run=force_run)
+        if recent_ts is not None:
+            logger.info("Выпуск уже опубликован %s, пропускаю", recent_ts)
+            return
 
     gemini_api_key = os.getenv("GEMINI_API_KEY", "").strip()
     gemini_model = os.getenv("GEMINI_MODEL", "gemini-2.5-flash").strip() or "gemini-2.5-flash"
@@ -3159,7 +3201,6 @@ def main(argv: list[str] | None = None) -> None:
         sys.exit(1)
 
     sources = json.loads(SOURCES_PATH.read_text(encoding="utf-8"))
-    now_utc = datetime.now(timezone.utc)
     cutoff_dt = now_utc - timedelta(days=days_back)
     iso_year, iso_week, _ = now_utc.isocalendar()
     week_label = f"{iso_year}-W{iso_week:02d}"
@@ -3298,6 +3339,9 @@ def main(argv: list[str] | None = None) -> None:
         telegraph_url=telegraph_url,
         fallback_url=github_archive_url,
     )
+
+    # Record successful publication timestamp for duplicate-run protection
+    record_last_run()
 
     logger.info("Design Trends Radar finished successfully for %s!", week_label)
 
