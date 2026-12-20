@@ -17,7 +17,7 @@ Every Sunday (or on manual trigger), **Design Trends Radar**:
    - **Pass 1 (Research Dossier):** Synthesizes news, platform/tool updates, AI tools, motion & 3D insights, an interview discussion case, portfolio exercises, verified URLs, and images — distinguishing single-author opinions from multi-source trends.
    - **Thumbnail Vision Analysis:** Downloads the 15–20 most-viewed YouTube thumbnails and sends them to Gemini as images (`types.Part.from_bytes`) to break down composition, faces/emotions, text styling, color, background, and feed standout factors.
    - **Pass 2 (Sunday Issue):** Writes a practical Russian issue structured into up to 10 focused sections (omitting any section with no real data), embeds 2–3 analyzed thumbnails, and generates a short title and Telegram teaser (`<= 900` chars).
-4. **Publishes & Archives**: converts Markdown to Telegraph Node objects for native Telegram **Instant View**, sends the teaser and source stats to **Telegram**, archives the full issue to `archive/YYYY-WXX.md`, updates `data/social_sizes.json`, and prepends a link to `README.md`.
+4. **Archives & Publishes Safely**: saves the full issue to `archive/YYYY-WXX.md` and updates `README.md` *before* calling Telegraph so an issue is never lost. Publishes Markdown to **Telegraph** (retried up to 4 times with 10/30/60s pauses and a 30s timeout) and sends the teaser, stats, and Instant View link to **Telegram**. If Telegraph fails, the bot does not abort — it still sends the teaser to Telegram with a direct link to the archive file on GitHub. After delivery, records the timestamp in `data/last_run.txt` to prevent duplicate runs within 72 hours.
 
 ## Pipeline Architecture
 
@@ -29,10 +29,10 @@ flowchart TD
     B --> E["Gemini Thumbnail Vision<br/>15-20 top-viewed thumbnails via Part.from_bytes"]
     D --> F["Gemini Pass 2<br/>10-Section Issue + Title + Telegram Teaser"]
     E --> F
-    F --> G["Telegraph API<br/>Markdown -> Instant View"]
-    F --> H["Archive & Data<br/>archive/YYYY-WXX.md + data/social_sizes.json"]
-    G --> I["Telegram Bot API<br/>Teaser + Stats + Instant View Link"]
-    H --> J["GitHub Actions<br/>Auto-commit & push (Sundays 17:37 UTC)"]
+    F --> H["Archive & README First<br/>archive/YYYY-WXX.md + README.md"]
+    H --> G["Telegraph API (4 retries, 30s timeout)<br/>Instant View or GitHub Archive Fallback"]
+    G --> I["Telegram Bot API<br/>Teaser + Stats + Telegraph / GitHub Link"]
+    I --> J["GitHub Actions (cron-job.org primary, GH cron backup)<br/>Commit archive/, data/last_run.txt & README.md"]
 ```
 
 ## Tech Stack
@@ -85,7 +85,10 @@ flowchart TD
 
 ### GitHub Actions Automation
 
-The workflow in `.github/workflows/weekly_digest.yml` runs automatically every Sunday at `17:37 UTC` (`cron: '37 17 * * 0'`) and supports manual runs via **Actions → Run workflow**. It commits updated files in `archive/`, `data/`, and `README.md`.
+- **Primary trigger:** **cron-job.org** calling GitHub's `workflow_dispatch` endpoint on schedule.
+- **Backup trigger:** GitHub Actions `schedule` (`cron: '37 17 * * 0'`, Sundays at `17:37 UTC`), kept as a fallback in case the external trigger is missed.
+- **Duplicate-run protection:** Before running collectors or Gemini, `digest.py` checks `data/last_run.txt`. If an issue was published less than 72 hours ago, the run exits cleanly (`0`) without duplicate sends — unless triggered manually with `force: true` (`FORCE_RUN=1`). A `concurrency` group (`weekly-digest`) prevents overlapping runs.
+- **Telegraph fallback:** `archive/YYYY-WXX.md` and `README.md` are written *before* publishing to Telegraph. If Telegraph fails after 4 retries, the Telegram digest is still delivered with a link to the archive file on GitHub, and the workflow commits `archive/`, `data/`, and `README.md`.
 
 Add these repository secrets under **Settings → Secrets and variables → Actions**:
 - `GEMINI_API_KEY`
@@ -117,7 +120,8 @@ Add these repository secrets under **Settings → Secrets and variables → Acti
    - **Проход 1 (досье):** структурирует новости, форматы соцсетей, ИИ-инструменты, обновления софта, motion/3D, кейс для собеседования и упражнения для портфолио; отличает факты и тренды от авторских мнений.
    - **Анализ превью (Vision):** скачивает 15–20 превью самых просматриваемых видео и отправляет в Gemini как изображения (`types.Part.from_bytes`) для разбора композиции, эмоций, текста, цветов и фона.
    - **Проход 2 (выпуск):** собирает воскресный выпуск с разделами (*Главное за неделю*, *Превью и YouTube* с 2–3 картинками, *Соцсети и реклама*, *ИИ для дизайнера*, *Adobe, Figma, Canva*, *Motion и видео*, *3D и Blender*, *Для собеседования*, *Попробуй на этой неделе*, *Ссылки*), пропуская пустые разделы без выдумывания.
-4. **Публикация и архив:** публикует выпуск в **Telegraph** (Instant View), отправляет тизер и статистику источников в **Telegram**, сохраняет выпуск в `archive/YYYY-WXX.md`, обновляет `data/social_sizes.json` и список архива в `README.md`.
+4. **Архив и публикация без потерь:** сначала сохраняет выпуск в `archive/YYYY-WXX.md` и обновляет список в `README.md`, затем публикует в **Telegraph** (до 4 попыток с паузами 10/30/60 с и таймаутом 30 с) и отправляет тизер со статистикой в **Telegram**. При сбое Telegraph выпуск не пропадает — он всё равно приходит в Telegram со ссылкой на файл архива на GitHub. После успешной отправки записывает время публикации в `data/last_run.txt`.
+5. **Расписание и защита от дублей:** основной запуск настроен через **cron-job.org** (`workflow_dispatch`), а встроенный `cron: '37 17 * * 0'` в GitHub Actions служит запасным. Если с момента последней публикации в `data/last_run.txt` прошло меньше 72 часов, повторный запуск пропускается без вызова сборщиков и Gemini (переопределяется параметром `force` в `workflow_dispatch` или `FORCE_RUN=1`).
 
 ### Быстрый старт
 
