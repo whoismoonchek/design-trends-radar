@@ -6,12 +6,12 @@ Pipeline:
    (Atom RSS + transcripts), and Reddit (top weekly posts + top 5 comments).
 2. Runs a two-pass analysis with Gemini (`google-genai`):
    - Pass 1: Synthesizes a structured research dossier with verified URLs & images.
-   - Pass 2: Writes a 10,000–16,000-character Sunday issue in Russian plus a
+   - Pass 2: Writes a 10,000–16,000-character Sunday issue (language: settings.json) plus a
      short title and Telegram teaser (<= 900 chars).
 3. Converts Markdown to Telegraph Node objects and publishes via api.telegra.ph
    (auto-creating an account if TELEGRAPH_ACCESS_TOKEN is not set).
 4. Sends the teaser, source stats, and Telegraph Instant View link to Telegram.
-5. Archives the full issue to `archive/YYYY-WXX.md` and prepends a link to `README.md`.
+5. Archives the full issue to `archive/YYYY-WXX.md` and lists it in `archive/README.md`.
 """
 
 from __future__ import annotations
@@ -40,6 +40,9 @@ from google import genai
 from google.genai import types
 from youtube_transcript_api import YouTubeTranscriptApi
 
+from i18n import localize_prompt, set_language, t
+from settings import SettingsError, build_project_goal, load_settings
+
 try:
     from googlenewsdecoder import gnewsdecoder
 except ImportError:  # pragma: no cover
@@ -55,12 +58,13 @@ ARCHIVE_DIR = BASE_DIR / "archive"
 DATA_DIR = BASE_DIR / "data"
 SOCIAL_SIZES_PATH = DATA_DIR / "social_sizes.json"
 LAST_RUN_PATH = DATA_DIR / "last_run.txt"
-README_PATH = BASE_DIR / "README.md"
+OWNER_PATH = DATA_DIR / "owner.txt"
+ARCHIVE_INDEX_PATH = ARCHIVE_DIR / "README.md"
 MIN_HOURS_BETWEEN_RUNS = 72
 
 CROPDEN_JSON_URL = "https://cropden.com/data/social-media-image-sizes.json"
 CROPDEN_PAGE_URL = "https://cropden.com/social-media-image-sizes"
-GITHUB_ARCHIVE_BASE_URL = "https://github.com/whoismoonchek/design-trends-radar/blob/main/archive"
+DEFAULT_REPOSITORY = "whoismoonchek/design-trends-radar"
 PRODUCT_HUNT_GRAPHQL_URL = "https://api.producthunt.com/v2/api/graphql"
 PRODUCT_HUNT_TOPICS = ("design", "artificial-intelligence", "productivity")
 PRODUCT_HUNT_VISUAL_RE = re.compile(
@@ -101,17 +105,8 @@ RELEVANCE_MIN_SCORE = 6
 MAX_ITEMS_PER_SOURCE_AFTER_FILTER = 4
 FILTER_BATCH_SIZE = 300
 
-PROJECT_GOAL = (
-    "Читатель — начинающий графический дизайнер из Польши, готовится искать работу "
-    "(junior graphic designer). Делает превью для YouTube, обложки и баннеры для соцсетей, "
-    "рекламные креативы; изучает Blender. По вакансиям работодатели требуют: "
-    "Photoshop/Illustrator/InDesign, Figma, After Effects/Premiere (motion), понимание форматов "
-    "соцсетей и рекламы, графику для e-commerce, ИИ-инструменты (Midjourney, Firefly, Nano Banana), "
-    "Blender как плюс, понимание трендов и связи дизайна с бизнес-целями. Выпуск должен помогать "
-    "соответствовать этим требованиям и уверенно говорить о трендах на собеседовании.\n"
-    "НЕ интересно: корпоративный ребрендинг ради самого ребрендинга, книжный/музейный дизайн, "
-    "архитектура, UX-исследования, бизнес-новости без связи с дизайном."
-)
+# Описание читателя для Gemini. Заполняется из settings.json при запуске (см. main).
+PROJECT_GOAL = build_project_goal({})
 
 BROWSER_HEADERS = {
     "User-Agent": (
@@ -123,7 +118,7 @@ BROWSER_HEADERS = {
 }
 
 REDDIT_HEADERS = {
-    "User-Agent": "DesignTrendsRadar/1.0 (weekly design research bot; +https://github.com/design-trends-radar)",
+    "User-Agent": "DesignTrendsRadar/1.0 (weekly design research bot; +https://github.com/whoismoonchek/design-trends-radar)",
     "Accept": "application/json",
 }
 
@@ -1551,7 +1546,7 @@ def generate_with_retry(
             last_exc = exc
             err_str = str(exc)
             if is_daily_quota_error(err_str):
-                logger.error("Дневная квота Gemini исчерпана, повтори после сброса")
+                logger.error("Gemini daily limit is used up; try again after it resets.")
                 logger.debug("Gemini daily quota error details: %s", err_str[:400])
                 sys.exit(1)
 
@@ -1698,7 +1693,7 @@ def analyze_youtube_thumbnails(
 - Поля `thumbnail_url` и `video_url` копируй СТРОГО символ в символ из подписей к изображениям ниже, ничего не придумывай.
 """
 
-    contents: list[Any] = [intro_prompt]
+    contents: list[Any] = [localize_prompt(intro_prompt)]
     valid_thumb_urls: set[str] = set()
     valid_video_urls: set[str] = set()
 
@@ -1909,7 +1904,7 @@ def filter_relevant_items(
         result = generate_json_with_retry(
             client=client,
             model=model,
-            contents=filter_prompt,
+            contents=localize_prompt(filter_prompt),
             config=types.GenerateContentConfig(
                 response_mime_type="application/json",
                 response_schema=scores_schema,
@@ -2201,7 +2196,7 @@ def run_pass1_dossier(
     dossier = generate_json_with_retry(
         client=client,
         model=model,
-        contents=prompt,
+        contents=localize_prompt(prompt),
         config=types.GenerateContentConfig(
             response_mime_type="application/json",
             response_schema=dossier_schema,
@@ -2319,7 +2314,7 @@ def _format_item_source_label(item: ContentItem | None, url: str) -> str:
         if item.source_name:
             return item.source_name
     host = (urlparse(url).netloc or "").lower().removeprefix("www.")
-    return host or "источник"
+    return host or t("source")
 
 
 def _escape_md_link_label(label: str) -> str:
@@ -2416,7 +2411,8 @@ def format_youtube_links(
 
 def strip_generated_links_section(article_md: str) -> str:
     """Remove any trailing '### Ссылки' section if the LLM included one despite instructions."""
-    pattern = re.compile(r"(?:\n+---\s*)?\n+#{2,4}\s+Ссылки\b[\s\S]*$", flags=re.I)
+    heading = re.escape(t("links"))
+    pattern = re.compile(rf"(?:\n+---\s*)?\n+#{{2,4}}\s+{heading}\b[\s\S]*$", flags=re.I)
     return pattern.sub("", article_md).rstrip()
 
 
@@ -2460,7 +2456,7 @@ def append_links_section(article_md: str, items: list[ContentItem]) -> str:
     if not link_lines:
         return body
 
-    return f"{body}\n\n---\n\n### Ссылки\n\n" + "\n".join(link_lines)
+    return f"{body}\n\n---\n\n### {t('links')}\n\n" + "\n".join(link_lines)
 
 
 def run_pass2_article(
@@ -2472,7 +2468,7 @@ def run_pass2_article(
     stats: CollectionStats,
     items: list[ContentItem] | None = None,
 ) -> dict[str, str]:
-    logger.info("Running Gemini Pass 2 (longform Russian issue generation) with model %s...", model)
+    logger.info("Running Gemini Pass 2 (longform issue generation) with model %s...", model)
 
     dossier_json = json.dumps(dossier, ensure_ascii=False, indent=2)
 
@@ -2534,7 +2530,7 @@ def run_pass2_article(
     result = generate_json_with_retry(
         client=client,
         model=model,
-        contents=prompt,
+        contents=localize_prompt(prompt),
         config=types.GenerateContentConfig(
             response_mime_type="application/json",
             response_schema=article_schema,
@@ -2867,10 +2863,10 @@ def send_telegram_digest(
 
     if telegraph_url:
         safe_url = html.escape(telegraph_url, quote=True)
-        link_line = f'📖 <a href="{safe_url}">Читать полный выпуск в Telegraph (Instant View)</a>'
+        link_line = f'📖 <a href="{safe_url}">' + t("read_telegraph") + "</a>"
     elif fallback_url:
         safe_url = html.escape(fallback_url, quote=True)
-        link_line = f'📖 <a href="{safe_url}">Читать полный выпуск в архиве на GitHub</a>'
+        link_line = f'📖 <a href="{safe_url}">' + t("read_github") + "</a>"
     else:
         raise ValueError("Either telegraph_url or fallback_url must be provided for Telegram digest.")
 
@@ -2881,9 +2877,9 @@ def send_telegram_digest(
         f"🧭 <b>Design Trends Radar · {html.escape(week_label)}</b>\n"
         f"<b>{safe_title}</b>\n\n"
         f"{safe_teaser}\n\n"
-        f"📊 Обработано источников: <b>{stats.sources_ok}/{stats.sources_total}</b>"
+        f"📊 {t('sources_checked')}: <b>{stats.sources_ok}/{stats.sources_total}</b>"
         f"{breakdown_str} · "
-        f"материалов: <b>{stats.items_count}</b>\n"
+        f"{t('items')}: <b>{stats.items_count}</b>\n"
         f"{link_line}"
     )
 
@@ -2906,10 +2902,10 @@ def send_telegram_digest(
 
 
 # ---------------------------------------------------------------------------
-# Archive & README.md Updater
+# Archive (issue files + archive/README.md list)
 # ---------------------------------------------------------------------------
 
-def save_archive_and_update_readme(
+def save_archive_and_update_index(
     week_label: str,
     title: str,
     teaser: str,
@@ -2933,13 +2929,13 @@ def save_archive_and_update_readme(
 
     archive_content = (
         f"# {title}\n\n"
-        f"- **Выпуск:** {archive_stem}\n"
-        f"- **Дата публикации:** {today_str} (UTC)\n"
+        f"- **{t('issue')}:** {archive_stem}\n"
+        f"- **{t('published')}:** {today_str} (UTC)\n"
         f"{telegraph_meta_line}"
-        f"- **Обработано источников:** {stats.sources_ok}/{stats.sources_total}"
+        f"- **{t('sources_checked')}:** {stats.sources_ok}/{stats.sources_total}"
         f"{breakdown_str}, "
-        f"материалов: {stats.items_count}\n\n"
-        f"## Короткий тизер\n\n"
+        f"{t('items')}: {stats.items_count}\n\n"
+        f"## {t('teaser')}\n\n"
         f"{teaser}\n\n"
         f"---\n\n"
         f"{article_markdown}\n"
@@ -2949,55 +2945,29 @@ def save_archive_and_update_readme(
 
     if telegraph_url:
         entry_line = (
-            f"- **[{archive_stem} — {title}](archive/{archive_stem}.md)** "
+            f"- **[{archive_stem} — {title}]({archive_stem}.md)** "
             f"· [Telegraph]({telegraph_url}) · {today_str}"
         )
     else:
-        entry_line = f"- **[{archive_stem} — {title}](archive/{archive_stem}.md)** · {today_str}"
+        entry_line = f"- **[{archive_stem} — {title}]({archive_stem}.md)** · {today_str}"
 
-    if not README_PATH.exists():
-        readme_text = (
-            "# Design Trends Radar\n\n"
-            "Автоматический еженедельный Deep Research бот для графического и digital-дизайнера.\n\n"
-            "## Архив выпусков\n\n"
-            f"{ARCHIVE_START_MARKER}\n"
-            f"{entry_line}\n"
-            f"{ARCHIVE_END_MARKER}\n"
-        )
-        README_PATH.write_text(readme_text, encoding="utf-8")
-        logger.info("Created README.md with archive entry.")
-        return archive_file
+    index_text = ARCHIVE_INDEX_PATH.read_text(encoding="utf-8") if ARCHIVE_INDEX_PATH.exists() else ""
+    if ARCHIVE_START_MARKER not in index_text or ARCHIVE_END_MARKER not in index_text:
+        index_text = f"# {t('archive_title')}\n\n{ARCHIVE_START_MARKER}\n{ARCHIVE_END_MARKER}\n"
 
-    readme_text = README_PATH.read_text(encoding="utf-8")
-    if ARCHIVE_START_MARKER in readme_text and ARCHIVE_END_MARKER in readme_text:
-        before, rest = readme_text.split(ARCHIVE_START_MARKER, 1)
-        middle, after = rest.split(ARCHIVE_END_MARKER, 1)
-
-        existing_lines = [
-            line for line in middle.strip().splitlines()
-            if line.strip() and not line.strip().startswith("_Выпуски")
-        ]
-
-        new_lines = [entry_line] + existing_lines
-        updated_readme = (
-            f"{before}{ARCHIVE_START_MARKER}\n"
-            + "\n".join(new_lines)
-            + f"\n{ARCHIVE_END_MARKER}{after}"
-        )
-    else:
-        updated_readme = (
-            readme_text.rstrip()
-            + "\n\n## Архив выпусков\n\n"
-            + f"{ARCHIVE_START_MARKER}\n{entry_line}\n{ARCHIVE_END_MARKER}\n"
-        )
-
-    README_PATH.write_text(updated_readme, encoding="utf-8")
-    logger.info("Updated README.md with link to archive/%s.md", archive_stem)
+    before, rest = index_text.split(ARCHIVE_START_MARKER, 1)
+    middle, after = rest.split(ARCHIVE_END_MARKER, 1)
+    entries = [entry_line] + [line for line in middle.strip().splitlines() if line.strip()]
+    ARCHIVE_INDEX_PATH.write_text(
+        f"{before}{ARCHIVE_START_MARKER}\n" + "\n".join(entries) + f"\n{ARCHIVE_END_MARKER}{after}",
+        encoding="utf-8",
+    )
+    logger.info("Added archive/%s.md to archive/README.md", archive_stem)
     return archive_file
 
 
-def attach_telegraph_url_to_archive_and_readme(archive_file: Path, telegraph_url: str) -> None:
-    """Add the Telegraph URL into the already-saved archive file and its README.md entry."""
+def attach_telegraph_url_to_archive(archive_file: Path, telegraph_url: str) -> None:
+    """Add the Telegraph URL into the already-saved archive file and its archive/README.md entry."""
     if not telegraph_url:
         return
 
@@ -3005,19 +2975,19 @@ def attach_telegraph_url_to_archive_and_readme(archive_file: Path, telegraph_url
         content = archive_file.read_text(encoding="utf-8")
         if "- **Telegraph:**" not in content:
             updated_content = re.sub(
-                r"(- \*\*Дата публикации:\*\*[^\n]+\n)",
+                rf"(- \*\*{re.escape(t('published'))}:\*\*[^\n]+\n)",
                 rf"\1- **Telegraph:** {telegraph_url}\n",
                 content,
                 count=1,
             )
             archive_file.write_text(updated_content, encoding="utf-8")
 
-    if README_PATH.exists():
-        readme_text = README_PATH.read_text(encoding="utf-8")
-        target_ref = f"](archive/{archive_file.name})**"
+    if ARCHIVE_INDEX_PATH.exists():
+        index_text = ARCHIVE_INDEX_PATH.read_text(encoding="utf-8")
+        target_ref = f"]({archive_file.name})**"
         updated_lines: list[str] = []
         changed = False
-        for line in readme_text.splitlines():
+        for line in index_text.splitlines():
             if target_ref in line and "[Telegraph](" not in line:
                 parts = line.rsplit(" · ", 1)
                 if len(parts) == 2:
@@ -3025,9 +2995,9 @@ def attach_telegraph_url_to_archive_and_readme(archive_file: Path, telegraph_url
                     changed = True
             updated_lines.append(line)
         if changed:
-            trailing_nl = "\n" if readme_text.endswith("\n") else ""
-            README_PATH.write_text("\n".join(updated_lines) + trailing_nl, encoding="utf-8")
-            logger.info("Attached Telegraph link to archive/%s and README.md", archive_file.name)
+            trailing_nl = "\n" if index_text.endswith("\n") else ""
+            ARCHIVE_INDEX_PATH.write_text("\n".join(updated_lines) + trailing_nl, encoding="utf-8")
+            logger.info("Attached Telegraph link to archive/%s and archive/README.md", archive_file.name)
 
 
 # ---------------------------------------------------------------------------
@@ -3159,22 +3129,52 @@ def record_last_run(published_at: datetime | None = None) -> None:
     logger.info("Recorded last successful run timestamp in %s: %s", LAST_RUN_PATH, ts)
 
 
+def forget_previous_owner(repository: str) -> bool:
+    """Forget the last-run time if the project was copied to another repository (see data/owner.txt).
+
+    Without this, a fresh copy could skip its first issue because the original published one recently.
+    """
+    repo = (repository or "").strip()
+    if not repo:
+        return False
+    previous = OWNER_PATH.read_text(encoding="utf-8").strip() if OWNER_PATH.exists() else ""
+    if previous.lower() == repo.lower():
+        return False
+    if previous:
+        LAST_RUN_PATH.unlink(missing_ok=True)
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    OWNER_PATH.write_text(repo + "\n", encoding="utf-8")
+    return bool(previous)
+
+
 def main(argv: list[str] | None = None) -> None:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     args = parse_args(argv)
     load_dotenv(BASE_DIR / ".env")
 
+    global PROJECT_GOAL
+    try:
+        settings = load_settings()
+    except SettingsError as exc:
+        logger.error("%s", exc)
+        sys.exit(1)
+    set_language(settings["language"])
+    PROJECT_GOAL = build_project_goal(settings)
+
+    if forget_previous_owner(os.getenv("GITHUB_REPOSITORY", "")):
+        logger.info("This is a fresh copy of the project: ignoring the previous owner's last run.")
+
     now_utc = datetime.now(timezone.utc)
     force_run = os.getenv("FORCE_RUN", "").strip() == "1"
     if not args.dry_run:
         recent_ts = get_recent_run_timestamp(now_utc, force_run=force_run)
         if recent_ts is not None:
-            logger.info("Выпуск уже опубликован %s, пропускаю", recent_ts)
+            logger.info("An issue was already published at %s; skipping this run.", recent_ts)
             return
 
     gemini_api_key = os.getenv("GEMINI_API_KEY", "").strip()
-    gemini_model = os.getenv("GEMINI_MODEL", "gemini-2.5-flash").strip() or "gemini-2.5-flash"
+    gemini_model = os.getenv("GEMINI_MODEL", "gemini-3.8-flash").strip() or "gemini-3.8-flash"
     telegram_bot_token = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
     telegram_chat_id = os.getenv("TELEGRAM_CHAT_ID", "").strip()
     telegraph_access_token = os.getenv("TELEGRAPH_ACCESS_TOKEN", "").strip()
@@ -3291,7 +3291,7 @@ def main(argv: list[str] | None = None) -> None:
             if t_url:
                 valid_image_urls.add(t_url)
 
-    # Pass 2: Full Russian Issue + Teaser + Short Title
+    # Pass 2: Full Issue + Teaser + Short Title
     issue = run_pass2_article(
         client=client,
         model=gemini_model,
@@ -3302,15 +3302,16 @@ def main(argv: list[str] | None = None) -> None:
         items=items,
     )
 
-    # Archive & Update README.md BEFORE Telegraph so the issue is never lost
-    archive_file = save_archive_and_update_readme(
+    # Archive BEFORE Telegraph so the issue is never lost
+    archive_file = save_archive_and_update_index(
         week_label=week_label,
         title=issue["title"],
         teaser=issue["telegram_teaser"],
         article_markdown=issue["article_markdown"],
         stats=stats,
     )
-    github_archive_url = f"{GITHUB_ARCHIVE_BASE_URL}/{archive_file.name}"
+    repository = os.getenv("GITHUB_REPOSITORY", "").strip() or DEFAULT_REPOSITORY
+    github_archive_url = f"https://github.com/{repository}/blob/main/archive/{archive_file.name}"
 
     # Publish to Telegraph (Instant View) with graceful fallback to GitHub archive
     telegraph_url: str | None = None
@@ -3320,7 +3321,7 @@ def main(argv: list[str] | None = None) -> None:
             article_markdown=issue["article_markdown"],
             access_token=telegraph_access_token,
         )
-        attach_telegraph_url_to_archive_and_readme(archive_file, telegraph_url)
+        attach_telegraph_url_to_archive(archive_file, telegraph_url)
     except Exception as exc:
         logger.warning(
             "Telegraph publication failed (%s); sending Telegram digest with GitHub archive link (%s) instead.",
