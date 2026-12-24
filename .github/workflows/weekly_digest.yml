@@ -1,13 +1,14 @@
-name: Weekly Design Trends Radar
+name: Design Trends Radar
 
 on:
   schedule:
-    # Backup trigger (primary schedule runs via cron-job.org -> workflow_dispatch)
+    # Sundays, 17:37 UTC. GitHub may start it later than planned.
+    # For an exact time, call workflow_dispatch from cron-job.org (see docs/HOW_IT_WORKS.md).
     - cron: '37 17 * * 0'
   workflow_dispatch:
     inputs:
       force:
-        description: 'Force publish even if an issue was published within the last 72 hours'
+        description: 'Run even if an issue was published less than 72 hours ago'
         type: boolean
         required: false
         default: false
@@ -57,11 +58,11 @@ jobs:
           GIT_AUTHOR_NAME: ${{ secrets.GIT_AUTHOR_NAME }}
           GIT_AUTHOR_EMAIL: ${{ secrets.GIT_AUTHOR_EMAIL }}
         run: |
-          git config user.name "${GIT_AUTHOR_NAME}"
-          git config user.email "${GIT_AUTHOR_EMAIL}"
-          git add archive/ data/ README.md
+          git config user.name "${GIT_AUTHOR_NAME:-github-actions[bot]}"
+          git config user.email "${GIT_AUTHOR_EMAIL:-41898282+github-actions[bot]@users.noreply.github.com}"
+          git add archive/ data/
           if git diff --cached --quiet; then
-            echo "No changes in archive/, data/, or README.md to commit."
+            echo "No changes to commit."
           else
             git commit -m "Weekly digest: $(date -u +%G-W%V)"
             git pull --rebase
