@@ -20,6 +20,7 @@ jobs:
       - run: pip install -q requests==2.34.2 python-dotenv==1.2.4
       - name: Check keys and settings
         env:
+          SETTINGS_JSON: ${{ secrets.SETTINGS_JSON }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}

@@ -14,7 +14,7 @@ from pathlib import Path
 import requests
 from dotenv import load_dotenv
 
-from settings import SettingsError, load_settings
+from settings import SettingsError, find_settings, load_active_settings
 
 PROJECT = "Design Trends Radar"
 # Optional keys: the bot works without them, just with fewer sources.
@@ -97,10 +97,10 @@ def run_checks() -> list[Result]:
     language = "en"
     results: list[Result] = []
     try:
-        language = load_settings().get("language", "en")
-        results.append(("✅", "settings.json", f"looks good, language: {language}"))
+        language = load_active_settings().get("language", "en")
+        results.append(("✅", "Your settings", f"look good ({find_settings()[1]})"))
     except SettingsError as exc:
-        results.append(("❌", "settings.json", str(exc)))
+        results.append(("❌", "Your settings", str(exc)))
 
     results.append(check_gemini(env("GEMINI_API_KEY")))
     results.extend(check_telegram(env("TELEGRAM_BOT_TOKEN"), env("TELEGRAM_CHAT_ID"), language))

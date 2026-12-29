@@ -22,3 +22,7 @@ ENV/
 .DS_Store
 Thumbs.db
 *.log
+
+# Your own settings on this computer
+settings.local.json
+SETTINGS_JSON*

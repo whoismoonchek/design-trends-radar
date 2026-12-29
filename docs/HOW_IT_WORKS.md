@@ -27,7 +27,7 @@ flowchart TD
    - **YouTube Data API v3 Search** (`sources.json` → `youtube_search`, optional via `YOUTUBE_API_KEY`): top weekly videos by view count (up to 5 search calls), pulling metadata, view counts, and `maxres`/`high` thumbnails.
    - **Social Media Image Sizes Diff** (CropDen JSON over HTTP): saves a snapshot to `data/social_sizes.json` and adds a corpus alert whenever platform dimensions or safe zones change.
    - **Product Hunt API v2** (optional via `PRODUCTHUNT_TOKEN`): top weekly launches across `design`, `artificial-intelligence`, and `productivity`, filtered to graphics, video, and 3D tools.
-2. **Filters relevance with Gemini**: drops sponsored content immediately, then scores every item from 1 to 10 against the reader profile from `settings.json`, passing only `6+` items to Pass 1.
+2. **Filters relevance with Gemini**: drops sponsored content immediately, then scores every item from 1 to 10 against the reader profile from your settings, passing only `6+` items to Pass 1.
 3. **Runs multimodal & two-pass Gemini synthesis** (`google-genai`):
    - **Pass 1 (Research Dossier):** Synthesizes news, platform/tool updates, AI tools, motion & 3D insights, an interview discussion case, portfolio exercises, verified URLs, and images — distinguishing single-author opinions from multi-source trends.
    - **Thumbnail Vision Analysis:** Downloads the 15–20 most-viewed YouTube thumbnails and sends them to Gemini as images (`types.Part.from_bytes`) to break down composition, faces/emotions, text styling, color, background, and feed standout factors.
@@ -38,10 +38,10 @@ flowchart TD
 
 | File | Purpose |
 |---|---|
-| `settings.json` | Your settings: language and who the digest is for |
+| `settings.json` | Example settings: language and who the digest is for. Put yours here in a private copy, or into the `SETTINGS_JSON` secret |
 | `sources.json` | Websites, YouTube channels and search phrases |
 | `digest.py` | The bot itself: collects, filters, writes, publishes |
-| `settings.py` | Reads `settings.json` and explains typos |
+| `settings.py` | Finds your settings (the secret, `settings.local.json` or `settings.json`) and explains typos |
 | `i18n.py` | Message texts and section names in four languages |
 | `check.py` | The "Check my setup" button |
 | `archive/` | All issues |
@@ -63,6 +63,7 @@ python -m venv .venv
 source .venv/bin/activate               # Windows: .\.venv\Scripts\Activate.ps1
 pip install -r requirements.txt
 cp .env.example .env                    # put your keys into .env
+cp settings.json settings.local.json    # put your settings there and remove the "example" line
 
 python check.py                         # check the keys
 python digest.py --dry-run              # collect and filter only, nothing is sent

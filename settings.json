@@ -1,7 +1,9 @@
 {
-  "language": "ru",
+  "example": true,
 
-  "reader": "начинающий графический дизайнер из Польши, готовится искать работу (junior graphic designer). Делает превью для YouTube, обложки и баннеры для соцсетей, рекламные креативы; изучает Blender. По вакансиям работодатели требуют: Photoshop/Illustrator/InDesign, Figma, After Effects/Premiere (motion), понимание форматов соцсетей и рекламы, графику для e-commerce, ИИ-инструменты (Midjourney, Firefly, Nano Banana), Blender как плюс, понимание трендов и связи дизайна с бизнес-целями. Выпуск должен помогать соответствовать этим требованиям и уверенно говорить о трендах на собеседовании.",
+  "language": "en",
 
-  "not_interested": "корпоративный ребрендинг ради самого ребрендинга, книжный/музейный дизайн, архитектура, UX-исследования, бизнес-новости без связи с дизайном."
+  "reader": "a junior graphic designer from Poland. Makes social media posts, banners and logos, wants to learn motion design.",
+
+  "not_interested": "architecture, book design, business news without a link to design."
 }

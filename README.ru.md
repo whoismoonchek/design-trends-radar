@@ -10,7 +10,7 @@
 
 Настоящие выпуски лежат в [архиве](archive/README.md).
 
-## Что внутри выпуска
+## Что умеет
 
 - **Главное за неделю:** что изменилось и почему это важно для работы.
 - **Превью и YouTube:** бот смотрит на популярные превью и считает, что в них общего.
@@ -20,7 +20,7 @@
 
 Боту велено давать ссылку на источник для каждого факта и пропускать раздел, если для него нет новостей.
 
-## Запуск за 6 шагов
+## Как начать
 
 Программировать не нужно, всё делается в браузере. Понадобятся аккаунт GitHub и Telegram.
 
@@ -46,7 +46,7 @@
 
 Храни ключи только здесь. Не вставляй их в файлы и чаты.
 
-**6. Расскажи боту, кто ты.** Открой `settings.json` в своей копии, нажми карандаш ✏️, замени всё на этот пример, поменяй под себя и нажми **Commit changes**:
+**6. Расскажи боту, кто ты.** Скопируй этот пример в любой текстовый редактор и поменяй под себя:
 
 ```json
 {
@@ -55,6 +55,11 @@
   "not_interested": "архитектура, книжный дизайн, бизнес-новости без связи с дизайном."
 }
 ```
+
+Потом сохрани его одним из двух способов:
+
+- **Если копия Private:** открой в ней `settings.json`, нажми карандаш ✏️, замени всё своим текстом и нажми **Commit changes**.
+- **Если копия Public:** добавь ещё один секрет, как в шаге 5. Название: `SETTINGS_JSON`, значение: весь твой текст. Секреты никто не видит, а `settings.json` не трогай.
 
 ### Проверка и запуск
 
@@ -74,10 +79,16 @@
 
 | Где | Что можно поменять |
 |---|---|
-| `settings.json`, `language` | Язык выпуска: `ru`, `uk`, `pl` или `en` |
-| `settings.json`, `reader` | Кто ты и чем занимаешься. Бот подбирает новости для этого человека |
-| `settings.json`, `not_interested` | Темы, которые пропускать |
+| настройки из шага 6: `language` | Язык выпуска: `ru`, `uk`, `pl` или `en` |
+| настройки из шага 6: `reader` | Кто ты и чем занимаешься. Бот подбирает новости для этого человека |
+| настройки из шага 6: `not_interested` | Темы, которые пропускать |
 | `sources.json` | Сайты (`rss`), YouTube-каналы (`youtube`) и поисковые фразы (`news_queries`, `youtube_search`) |
+
+## Приватность
+
+- Описание, кто ты, лежит в секрете GitHub или в твоей закрытой копии. В этом репозитории только пример.
+- Бот отправляет это описание в Google Gemini, чтобы подобрать новости. Имя и контакты туда не пиши, они не нужны.
+- Готовые выпуски открыты: они публикуются в Telegraph, а в публичной копии видны и в папке `archive/`.
 
 ## Если что-то не так
 
@@ -103,12 +114,20 @@ GitHub может задерживать запуски, когда перегр
 
 Интересно, что происходит внутри? Читай [Как это работает](docs/HOW_IT_WORKS.ru.md).
 
-## Часть Design Radar
+## Кто это сделал
 
-[Design Radar](https://github.com/whoismoonchek/design-radar/blob/main/README.ru.md) — небольшая семья Telegram-ботов для дизайнеров. Все настраиваются одинаково: разобрался с одним — знаешь, как запустить остальные.
+Я [whoismoonchek](https://github.com/whoismoonchek), графический дизайнер. Сделал этого бота с помощью ИИ для себя, а потом переделал так, чтобы им мог пользоваться каждый.
 
-Следующим попробуй [Design Jobs Radar](https://github.com/whoismoonchek/design-jobs-radar/blob/main/README.ru.md): он ищет свежие вакансии графического дизайнера в Польше и сравнивает их с твоими навыками. Telegram-бота можно использовать того же. А ключ Gemini сделай отдельный, в новом проекте Google AI Studio, чтобы у ботов не был общий дневной лимит.
+## Семья Design Radar
 
-## Лицензия
+Небольшие бесплатные инструменты для дизайнеров от одного автора. Все вместе они живут в [Design Radar](https://github.com/whoismoonchek/design-radar/blob/main/README.ru.md).
 
-[MIT](LICENSE): можно пользоваться, менять и делиться.
+| | Проект | Что делает |
+|---|---|---|
+| <img src="https://raw.githubusercontent.com/whoismoonchek/design-radar/main/brand/icons/design-jobs-radar.png" width="40" alt=""> | **[Design Jobs Radar](https://github.com/whoismoonchek/design-jobs-radar/blob/main/README.ru.md)** | Telegram-бот: ищет свежие вакансии графического дизайнера в Польше и сравнивает их с твоими навыками |
+| <img src="https://raw.githubusercontent.com/whoismoonchek/design-radar/main/brand/icons/design-trends-radar.png" width="40" alt=""> | **[Design Trends Radar](https://github.com/whoismoonchek/design-trends-radar/blob/main/README.ru.md)** | Telegram-бот: собирает главное за неделю в дизайне |
+| <img src="https://raw.githubusercontent.com/whoismoonchek/design-radar/main/brand/icons/clienttime.png" width="40" alt=""> | **[ClientTime](https://github.com/whoismoonchek/clienttime/blob/main/README.ru.md)** | Программа для Windows: показывает, сколько времени у каждого клиента |
+| <img src="https://raw.githubusercontent.com/whoismoonchek/design-radar/main/brand/icons/dayflow.png" width="40" alt=""> | **[DayFlow](https://github.com/whoismoonchek/dayflow/blob/main/README.ru.md)** | Программа для Windows: спокойный календарь для дел на каждый день |
+| <img src="https://raw.githubusercontent.com/whoismoonchek/design-radar/main/brand/icons/chat-folders-for-gemini.png" width="40" alt=""> | **[Chat Folders for Gemini](https://github.com/whoismoonchek/chat-folders-for-gemini/blob/main/README.ru.md)** | Расширение для Firefox: папки для чатов Gemini |
+
+[Лицензия MIT](LICENSE)

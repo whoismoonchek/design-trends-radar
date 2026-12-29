@@ -6,7 +6,7 @@ Pipeline:
    (Atom RSS + transcripts), and Reddit (top weekly posts + top 5 comments).
 2. Runs a two-pass analysis with Gemini (`google-genai`):
    - Pass 1: Synthesizes a structured research dossier with verified URLs & images.
-   - Pass 2: Writes a 10,000–16,000-character Sunday issue (language: settings.json) plus a
+   - Pass 2: Writes a 10,000–16,000-character Sunday issue (language: your settings) plus a
      short title and Telegram teaser (<= 900 chars).
 3. Converts Markdown to Telegraph Node objects and publishes via api.telegra.ph
    (auto-creating an account if TELEGRAPH_ACCESS_TOKEN is not set).
@@ -41,7 +41,7 @@ from google.genai import types
 from youtube_transcript_api import YouTubeTranscriptApi
 
 from i18n import localize_prompt, set_language, t
-from settings import SettingsError, build_project_goal, load_settings
+from settings import SettingsError, build_project_goal, load_active_settings
 
 try:
     from googlenewsdecoder import gnewsdecoder
@@ -105,7 +105,7 @@ RELEVANCE_MIN_SCORE = 6
 MAX_ITEMS_PER_SOURCE_AFTER_FILTER = 4
 FILTER_BATCH_SIZE = 300
 
-# Описание читателя для Gemini. Заполняется из settings.json при запуске (см. main).
+# Описание читателя для Gemini. Заполняется из личных настроек при запуске (см. main).
 PROJECT_GOAL = build_project_goal({})
 
 BROWSER_HEADERS = {
@@ -1889,6 +1889,7 @@ def filter_relevant_items(
 
 ЦЕЛЬ ПРОЕКТА И ПРОФИЛЬ ЧИТАТЕЛЯ:
 {PROJECT_GOAL}
+Профиль нужен только для отбора и подачи. Выпуск публичный: не пересказывай профиль и не упоминай город, опыт, уровень языков или личные планы читателя.
 
 ЗАДАЧА:
 Оцени КАЖДЫЙ материал ниже по шкале от 1 до 10 по практической пользе для этого читателя:
@@ -2004,6 +2005,7 @@ def run_pass1_dossier(
 
 ЦЕЛЬ ПРОЕКТА И ПРОФИЛЬ ЧИТАТЕЛЯ:
 {PROJECT_GOAL}
+Профиль нужен только для отбора и подачи. Выпуск публичный: не пересказывай профиль и не упоминай город, опыт, уровень языков или личные планы читателя.
 
 Ниже собранный и отфильтрованный массив материалов за последние {days_back} дней (неделя {week_label}) из RSS-медиа, Google News, YouTube-каналов, YouTube Search, CropDen (размеры соцсетей) и Product Hunt.
 
@@ -2476,6 +2478,7 @@ def run_pass2_article(
 
 ЦЕЛЬ ПРОЕКТА И ПРОФИЛЬ ЧИТАТЕЛЯ:
 {PROJECT_GOAL}
+Профиль нужен только для отбора и подачи. Выпуск публичный: не пересказывай профиль и не упоминай город, опыт, уровень языков или личные планы читателя.
 
 На основе проверенного исследовательского досье за неделю {week_label} (обработано источников: {stats.sources_ok}, собрано материалов: {stats.items_count}) напиши практичный, живой воскресный выпуск на русском языке.
 
@@ -2884,21 +2887,23 @@ def send_telegram_digest(
     )
 
     api_url = f"https://api.telegram.org/bot{bot_token}/sendMessage"
-    resp = requests.post(
-        api_url,
-        json={
-            "chat_id": chat_id,
-            "text": message,
-            "parse_mode": "HTML",
-            "disable_web_page_preview": False,
-        },
-        timeout=HTTP_TIMEOUT,
-    )
-    resp.raise_for_status()
-    data = resp.json()
-    if not data.get("ok"):
-        raise RuntimeError(f"Telegram sendMessage failed: {data}")
-    logger.info("Sent Telegram digest to chat_id=%s", chat_id)
+    # The address contains the bot token, so errors never include it: Actions logs are public.
+    try:
+        resp = requests.post(
+            api_url,
+            json={
+                "chat_id": chat_id,
+                "text": message,
+                "parse_mode": "HTML",
+                "disable_web_page_preview": False,
+            },
+            timeout=HTTP_TIMEOUT,
+        )
+    except requests.RequestException as exc:
+        raise RuntimeError(f"Telegram request failed ({type(exc).__name__})") from None
+    if resp.status_code != 200:
+        raise RuntimeError(f"Telegram sendMessage failed with HTTP {resp.status_code}")
+    logger.info("Sent Telegram digest.")
 
 
 # ---------------------------------------------------------------------------
@@ -3155,7 +3160,7 @@ def main(argv: list[str] | None = None) -> None:
 
     global PROJECT_GOAL
     try:
-        settings = load_settings()
+        settings = load_active_settings()
     except SettingsError as exc:
         logger.error("%s", exc)
         sys.exit(1)

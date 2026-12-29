@@ -10,7 +10,7 @@ It's made for graphic designers who are starting out: thumbnails, social media, 
 
 See real issues in the [archive](archive/README.md). The author's are in Russian, yours will be in the language you choose.
 
-## What's in an issue
+## What it does
 
 - **This week's highlights:** what changed and why it matters for your work.
 - **Thumbnails and YouTube:** the bot looks at popular thumbnails and counts what they have in common.
@@ -20,7 +20,7 @@ See real issues in the [archive](archive/README.md). The author's are in Russian
 
 The bot is told to link every fact to its source and to skip a section when there's no news for it.
 
-## Start in 6 steps
+## How to start
 
 No coding: everything happens in the browser. You need a GitHub account and Telegram.
 
@@ -46,7 +46,7 @@ Look for `"chat":{"id":123456789`. That number is your **chat ID**.
 
 Keep keys only here. Never paste them into files or chats.
 
-**6. Tell the bot who you are.** Open `settings.json` in your copy, press the pencil ✏️, replace everything with this example, change it to fit you and press **Commit changes**:
+**6. Tell the bot who you are.** Copy this example to any text editor and change it to fit you:
 
 ```json
 {
@@ -55,6 +55,11 @@ Keep keys only here. Never paste them into files or chats.
   "not_interested": "architecture, book design, business news without a link to design."
 }
 ```
+
+Then save it in one of two ways:
+
+- **If your copy is Private:** open `settings.json` in it, press the pencil ✏️, replace everything with your text and press **Commit changes**.
+- **If your copy is Public:** add one more secret, like in step 5. Name: `SETTINGS_JSON`, value: your whole text. Nobody can see secrets, and `settings.json` stays as it is.
 
 ### Check and run
 
@@ -74,10 +79,16 @@ The bot works without these keys, but the issues are richer with them. Add them 
 
 | Where | What you can change |
 |---|---|
-| `settings.json`, `language` | Language of the digest: `en`, `pl`, `uk` or `ru` |
-| `settings.json`, `reader` | Who you are and what you do. The bot picks news for this person |
-| `settings.json`, `not_interested` | Topics to skip |
+| settings from step 6: `language` | Language of the digest: `en`, `pl`, `uk` or `ru` |
+| settings from step 6: `reader` | Who you are and what you do. The bot picks news for this person |
+| settings from step 6: `not_interested` | Topics to skip |
 | `sources.json` | Websites (`rss`), YouTube channels (`youtube`) and search phrases (`news_queries`, `youtube_search`) |
+
+## Privacy
+
+- The text about who you are stays in a GitHub secret or in your private copy. This repository holds only an example.
+- The bot sends that text to Google Gemini to pick the news. Leave your name and contacts out, they aren't needed.
+- Finished issues are open: they are published on Telegraph, and in a public copy they are also in the `archive/` folder.
 
 ## If something goes wrong
 
@@ -95,7 +106,7 @@ GitHub can delay scheduled runs when it's busy. For an exact time see [Schedule]
 
 **The issue is about the wrong things**
 
-Describe yourself in more detail in `reader` and add your favourite sites and channels to `sources.json`.
+Describe yourself in more detail in `reader` and add your favorite sites and channels to `sources.json`.
 
 **Can I delete the old issues in `archive/`?**
 
@@ -103,12 +114,20 @@ Yes. They are the author's and serve as examples.
 
 Curious what happens inside? Read [How it works](docs/HOW_IT_WORKS.md).
 
-## Part of Design Radar
+## Who made this
 
-[Design Radar](https://github.com/whoismoonchek/design-radar) is a small family of Telegram bots for designers. They are set up the same way, so after one you already know the others.
+I'm [whoismoonchek](https://github.com/whoismoonchek), a graphic designer. I built this bot with the help of AI for myself, and then made it usable for everyone.
 
-Next one to try: [Design Jobs Radar](https://github.com/whoismoonchek/design-jobs-radar). It finds fresh graphic design jobs in Poland and compares them with your skills. You can use the same Telegram bot for both. Make a separate Gemini key in a new Google AI Studio project, so they don't share one daily limit.
+## The Design Radar family
 
-## License
+Small free tools for designers, all by one person. They live together in [Design Radar](https://github.com/whoismoonchek/design-radar).
 
-[MIT](LICENSE): use it, change it, share it.
+| | Project | What it does |
+|---|---|---|
+| <img src="https://raw.githubusercontent.com/whoismoonchek/design-radar/main/brand/icons/design-jobs-radar.png" width="40" alt=""> | **[Design Jobs Radar](https://github.com/whoismoonchek/design-jobs-radar)** | Telegram bot: finds fresh graphic design jobs in Poland and compares them with your skills |
+| <img src="https://raw.githubusercontent.com/whoismoonchek/design-radar/main/brand/icons/design-trends-radar.png" width="40" alt=""> | **[Design Trends Radar](https://github.com/whoismoonchek/design-trends-radar)** | Telegram bot: sums up the design week |
+| <img src="https://raw.githubusercontent.com/whoismoonchek/design-radar/main/brand/icons/clienttime.png" width="40" alt=""> | **[ClientTime](https://github.com/whoismoonchek/clienttime)** | Windows app: shows what time it is for each of your clients |
+| <img src="https://raw.githubusercontent.com/whoismoonchek/design-radar/main/brand/icons/dayflow.png" width="40" alt=""> | **[DayFlow](https://github.com/whoismoonchek/dayflow)** | Windows app: a calm calendar for daily tasks |
+| <img src="https://raw.githubusercontent.com/whoismoonchek/design-radar/main/brand/icons/chat-folders-for-gemini.png" width="40" alt=""> | **[Chat Folders for Gemini](https://github.com/whoismoonchek/chat-folders-for-gemini)** | Firefox extension: folders for your Gemini chats |
+
+[MIT license](LICENSE)

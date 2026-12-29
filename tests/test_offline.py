@@ -12,7 +12,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import digest
 from i18n import DEFAULT_LANGUAGE, LANGUAGES, SECTIONS, TEXTS, localize_prompt, set_language, t
-from settings import SettingsError, build_project_goal, load_settings
+import settings as settings_module
+from settings import SettingsError, build_project_goal, load_active_settings, load_settings
 
 
 class OfflineTests(unittest.TestCase):
@@ -71,9 +72,17 @@ class OfflineTests(unittest.TestCase):
     def test_telegram_message_is_translated(self) -> None:
         set_language("en")
         with mock.patch.object(digest.requests, "post") as post:
-            post.return_value.json.return_value = {"ok": True}
+            post.return_value.status_code = 200
             digest.send_telegram_digest("t", "1", "2026-W52", "Title", "Teaser", digest.CollectionStats(), "https://x.y")
         self.assertNotRegex(post.call_args.kwargs["json"]["text"], r"[А-Яа-я]")
+
+    def test_telegram_errors_never_show_the_token(self) -> None:
+        for outcome in ({"return_value": mock.Mock(status_code=400)}, {"side_effect": digest.requests.ConnectionError("bot123:SECRET")}):
+            with mock.patch.object(digest.requests, "post", **outcome):
+                with self.assertRaises(RuntimeError) as ctx:
+                    digest.send_telegram_digest("123:SECRET", "1", "W", "T", "T", digest.CollectionStats(), "https://x.y")
+            self.assertNotIn("SECRET", str(ctx.exception))
+            self.assertTrue(ctx.exception.__cause__ is None)
 
     def test_copy_forgets_previous_owner(self) -> None:
         digest.DATA_DIR.mkdir()
@@ -93,6 +102,22 @@ class OfflineTests(unittest.TestCase):
         path.write_text('{\n "language": "en"\n "reader": "x"\n}', encoding="utf-8")
         with self.assertRaisesRegex(SettingsError, "line 3"):
             load_settings(path)
+
+    def test_private_settings_win_and_example_does_not_run(self) -> None:
+        public, local = self.dir / "settings.json", self.dir / "settings.local.json"
+        public.write_text('{"example": true, "language": "en"}', encoding="utf-8")
+        with mock.patch.multiple(settings_module, SETTINGS_PATH=public, LOCAL_SETTINGS_PATH=local):
+            with mock.patch.dict("os.environ", {"SETTINGS_JSON": ""}):
+                with self.assertRaisesRegex(SettingsError, "still holds the example"):
+                    load_active_settings()
+                local.write_text('{"language": "uk"}', encoding="utf-8")
+                self.assertEqual(load_active_settings()["language"], "uk")
+            with mock.patch.dict("os.environ", {"SETTINGS_JSON": '{"language": "pl", "reader": "x"}'}):
+                self.assertEqual(load_active_settings()["reader"], "x")
+            with mock.patch.dict("os.environ", {"SETTINGS_JSON": '{"reader": "private" "a": 1}'}):
+                with self.assertRaises(SettingsError) as ctx:
+                    load_active_settings()
+                self.assertNotIn("private", str(ctx.exception))
 
 
 if __name__ == "__main__":
