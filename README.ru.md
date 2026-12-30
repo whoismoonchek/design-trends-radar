@@ -1,4 +1,4 @@
-![Design Trends Radar](docs/images/banner.png)
+![Design Trends Radar](docs/images/banner.svg)
 
 [English](README.md) | Русский
 
