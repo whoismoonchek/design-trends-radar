@@ -2,7 +2,7 @@
 
 GitHub: Actions → "Check my setup" → Run workflow.   Computer: python check.py
 It sends one hello message to Telegram and never spends the daily AI limit.
-This file is the same in every Design Radar project, only the constants on top differ.
+This file is the same in both radar bots, only the constants on top differ.
 """
 
 from __future__ import annotations
