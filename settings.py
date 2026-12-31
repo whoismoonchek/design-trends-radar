@@ -17,7 +17,7 @@ BASE_DIR = Path(__file__).resolve().parent
 SETTINGS_PATH = BASE_DIR / "settings.json"
 LOCAL_SETTINGS_PATH = BASE_DIR / "settings.local.json"
 SECRET_NAME = "SETTINGS_JSON"
-DEFAULT_READER = "junior graphic designer: YouTube thumbnails, social media covers and banners, ad creatives."
+DEFAULT_READER = "junior graphic designer: social media graphics, banners, logos, posters, thumbnails."
 
 
 class SettingsError(ValueError):

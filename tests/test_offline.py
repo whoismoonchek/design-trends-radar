@@ -66,7 +66,7 @@ class OfflineTests(unittest.TestCase):
         set_language("pl")
         result = localize_prompt(prompt)
         self.assertIn(f"`### {SECTIONS[0]['pl']}`", result)
-        self.assertIn(f"«{SECTIONS[1]['pl']}»", result)
+        self.assertIn("«Miniatury i YouTube»", result)
         self.assertIn("OUTPUT LANGUAGE: Polish", result)
 
     def test_telegram_message_is_translated(self) -> None:
@@ -90,8 +90,89 @@ class OfflineTests(unittest.TestCase):
         digest.LAST_RUN_PATH.write_text("2026-12-20T00:00:00+00:00\n", encoding="utf-8")
         self.assertFalse(digest.forget_previous_owner("someone/radar"))
         self.assertTrue(digest.LAST_RUN_PATH.exists())
+        digest.ARCHIVE_DIR.mkdir()
+        old = "# Old\n\n- **Issue:** W1\n- **Published:** 2026-12-20 (UTC)\n\n[a](https://a.com/1)"
+        (digest.ARCHIVE_DIR / "2026-W51.md").write_text(old, encoding="utf-8")
+        self.assertTrue(digest.load_past_issues()[1])
         self.assertTrue(digest.forget_previous_owner("newbie/radar"))
         self.assertFalse(digest.LAST_RUN_PATH.exists())
+        self.assertEqual(digest.load_past_issues(), ("", set()))
+        self.assertFalse(digest.forget_previous_owner("newbie/radar"))
+        self._save("2026-W60")
+        self.assertIn("Title 2026-W60", digest.load_past_issues()[0])
+
+    @staticmethod
+    def _item(url: str, title: str = "T", **extra: object) -> digest.ContentItem:
+        return digest.ContentItem("rss", "Site", title, url, "2026-12-30", "text", extra=dict(extra))
+
+    def test_past_issues_are_read_without_links_and_pictures(self) -> None:
+        digest.ARCHIVE_DIR.mkdir()
+        for day in range(20, 26):
+            (digest.ARCHIVE_DIR / f"issue-{day}.md").write_text(
+                f"# Title {day}\n\n- **Выпуск:** x\n- **Дата публикации:** 2026-12-{day} (UTC)\n\n"
+                f"![pic](https://i.com/{day}.png)\nStory [site](https://www.s.com/{day}/?utm_source=x)\n\n### Ссылки\n\n- tail",
+                encoding="utf-8",
+            )
+        text, links = digest.load_past_issues()
+        self.assertEqual(text.count("ПРОШЛЫЙ ВЫПУСК ОТ"), digest.RECENT_ISSUES_LIMIT)
+        self.assertLess(text.index("Title 22"), text.index("Title 25"))
+        self.assertNotIn("Title 21", text)
+        for rubbish in ("http", "tail", "pic", "Выпуск:**"):
+            self.assertNotIn(rubbish, text)
+        self.assertEqual(len(links), 6)
+        items = [self._item("https://s.com/20"), self._item("https://s.com/new")]
+        self.assertEqual([i.url for i in digest.drop_published_links(items, links)], ["https://s.com/new"])
+
+    def test_same_video_is_recognised_by_any_link(self) -> None:
+        links = {"https://youtu.be/1-XR9hAubyY", "https://www.youtube.com/watch?v=1-XR9hAubyY&t=5", "https://youtube.com/shorts/1-XR9hAubyY"}
+        self.assertEqual(len({digest._link_key(x) for x in links}), 1)
+
+    def test_repeats_do_not_take_the_place_of_fresh_topics(self) -> None:
+        items = [self._item(f"https://s.com/{n}", f"T{n}") for n in range(1, 8)]
+        ratings = [{"id": n, "score": 10 if n < 5 else 7, "covered": n < 5} for n in range(1, 8)]
+        with mock.patch.object(digest, "generate_json_with_retry", return_value={"ratings": ratings}) as call:
+            kept, report = digest.filter_relevant_items(mock.Mock(), "m", items, past_issues="OLD STORY")
+        self.assertIn("OLD STORY", call.call_args.kwargs["contents"])
+        self.assertEqual([i.title for i in kept[:3]], ["T5", "T6", "T7"])
+        self.assertTrue(all(i.extra["covered"] for i in kept[3:]))
+        self.assertEqual(report["covered"], 4)
+        self.assertEqual(digest.build_corpus_prompt(kept)[0].count("Already covered: YES"), 4)
+
+    def test_repeated_topics_leave_every_section_except_updates(self) -> None:
+        old, new = "https://s.com/old", "https://s.com/new"
+        dossier = {
+            "main_news": [{"headline": "a", "urls": [old]}, {"headline": "b", "urls": [old, new]}],
+            "ai_tools": [{"tool": "a", "url": old}, {"tool": "b", "url": new}],
+            "interview_case": {"title": "x", "url": old},
+            "verified_images": [{"image_url": "i", "source_url": old}],
+            "past_updates": [{"topic": "a", "whats_new": "now free", "url": old}, {"topic": "b", "whats_new": "", "url": old}],
+        }
+        digest.keep_only_fresh_topics(dossier, {old})
+        self.assertEqual([x["headline"] for x in dossier["main_news"]], ["b"])
+        self.assertEqual([x["tool"] for x in dossier["ai_tools"]], ["b"])
+        self.assertEqual((dossier["interview_case"], dossier["verified_images"]), ({}, []))
+        self.assertEqual([x["topic"] for x in dossier["past_updates"]], ["a"])
+
+    def test_github_projects(self) -> None:
+        repo = {"html_url": "https://github.com/a/font", "name": "font", "description": "Free font", "stargazers_count": 40,
+                "license": None, "topics": ["fonts"], "created_at": "2026-12-01T00:00:00Z", "homepage": ""}
+        bigger = {**repo, "html_url": "https://github.com/a/icons", "stargazers_count": 90, "license": {"spdx_id": "MIT"}}
+        stats, now = digest.CollectionStats(), digest.datetime.now(digest.timezone.utc)
+        with mock.patch.object(digest.requests, "get") as get:
+            get.return_value.status_code = 200
+            get.return_value.json.return_value = {"items": [repo, bigger, {**repo, "description": None, "html_url": "https://github.com/a/x"}]}
+            items = digest.collect_github(["fonts", "icons"], now, "", stats)
+            self.assertNotIn("Authorization", get.call_args.kwargs["headers"])
+            get.return_value.status_code = 403
+            self.assertEqual(digest.collect_github(["fonts"], now, "t", digest.CollectionStats()), [])
+        self.assertEqual([i.url[-5:] for i in items], ["icons", "/font"])
+        self.assertIn("Лицензия: не указана", items[1].text)
+        self.assertEqual((stats.github_ok, stats.github_total), (2, 2))
+
+    def test_prompts_know_every_section(self) -> None:
+        source = Path(digest.__file__).read_text(encoding="utf-8")
+        for section in SECTIONS:
+            self.assertIn(f"`### {section['ru']}`", source)
 
     def test_settings(self) -> None:
         settings = load_settings()

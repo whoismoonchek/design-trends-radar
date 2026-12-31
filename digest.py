@@ -40,7 +40,7 @@ from google import genai
 from google.genai import types
 from youtube_transcript_api import YouTubeTranscriptApi
 
-from i18n import localize_prompt, set_language, t
+from i18n import TEXTS, localize_prompt, set_language, t
 from settings import SettingsError, build_project_goal, load_active_settings
 
 try:
@@ -61,6 +61,17 @@ LAST_RUN_PATH = DATA_DIR / "last_run.txt"
 OWNER_PATH = DATA_DIR / "owner.txt"
 ARCHIVE_INDEX_PATH = ARCHIVE_DIR / "README.md"
 MIN_HOURS_BETWEEN_RUNS = 72
+
+# Memory: the bot reads its own recent issues so that it doesn't tell the same story twice.
+RECENT_ISSUES_LIMIT = 4
+MAX_RECENT_ISSUE_CHARS = 12_000
+MAX_COVERED_ITEMS = 8
+
+GITHUB_SEARCH_URL = "https://api.github.com/search/repositories"
+GITHUB_DAYS_BACK = 60
+GITHUB_MIN_STARS = 15
+MAX_GITHUB_REPOS_PER_TOPIC = 5
+MAX_GITHUB_REPOS = 15
 
 CROPDEN_JSON_URL = "https://cropden.com/data/social-media-image-sizes.json"
 CROPDEN_PAGE_URL = "https://cropden.com/social-media-image-sizes"
@@ -91,7 +102,7 @@ TELEGRAPH_RETRY_DELAYS = (10, 30, 60)
 MAX_RSS_ITEMS_PER_FEED = 8
 MAX_GNEWS_ITEMS_PER_QUERY = 5
 MAX_YT_VIDEOS_PER_CHANNEL = 5
-MAX_YT_SEARCH_CALLS = 5
+MAX_YT_SEARCH_CALLS = 7
 MAX_YT_SEARCH_RESULTS = 10
 MAX_THUMBNAILS_TO_ANALYZE = 20
 MAX_REDDIT_POSTS_PER_SUB = 6
@@ -137,7 +148,7 @@ logging.getLogger("httpx").setLevel(logging.WARNING)
 
 @dataclass
 class ContentItem:
-    source_type: str  # "rss" | "google_news" | "youtube" | "youtube_search" | "social_sizes" | "product_hunt" | "reddit"
+    source_type: str  # "rss" | "google_news" | "youtube" | "youtube_search" | "social_sizes" | "product_hunt" | "github" | "reddit"
     source_name: str
     title: str
     url: str
@@ -161,6 +172,8 @@ class CollectionStats:
     social_sizes_ok: int = 0
     product_hunt_total: int = 0
     product_hunt_ok: int = 0
+    github_total: int = 0
+    github_ok: int = 0
     reddit_total: int = 0
     reddit_ok: int = 0
     items_count: int = 0
@@ -174,6 +187,7 @@ class CollectionStats:
             + self.youtube_search_ok
             + self.social_sizes_ok
             + self.product_hunt_ok
+            + self.github_ok
             + self.reddit_ok
         )
 
@@ -186,6 +200,7 @@ class CollectionStats:
             + self.youtube_search_total
             + self.social_sizes_total
             + self.product_hunt_total
+            + self.github_total
             + self.reddit_total
         )
 
@@ -203,6 +218,8 @@ class CollectionStats:
             parts.append(f"CropDen: {self.social_sizes_ok}")
         if self.product_hunt_total > 0:
             parts.append(f"Product Hunt: {self.product_hunt_ok}")
+        if self.github_total > 0:
+            parts.append(f"GitHub: {self.github_ok}")
         if self.reddit_total > 0:
             parts.append(f"Reddit: {self.reddit_ok}")
         return ", ".join(parts)
@@ -1259,6 +1276,77 @@ def collect_product_hunt(
     return [item for _, item in collected[:15]]
 
 
+def collect_github(
+    topics: list[str],
+    now_utc: datetime,
+    token: str,
+    stats: CollectionStats,
+) -> list[ContentItem]:
+    """Find new popular GitHub projects for designers: plugins, fonts, icons, add-ons."""
+    clean_topics = [str(x).strip().lower() for x in topics if str(x).strip()]
+    stats.github_total = len(clean_topics)
+    created_after = (now_utc - timedelta(days=GITHUB_DAYS_BACK)).strftime("%Y-%m-%d")
+    headers = {"Accept": "application/vnd.github+json", "User-Agent": "design-trends-radar"}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+
+    found: dict[str, tuple[int, ContentItem]] = {}
+    for topic in clean_topics:
+        logger.info("Searching GitHub topic: %s", topic)
+        try:
+            resp = requests.get(
+                GITHUB_SEARCH_URL,
+                headers=headers,
+                params={
+                    "q": f"topic:{topic} created:>{created_after} stars:>={GITHUB_MIN_STARS} archived:false",
+                    "sort": "stars",
+                    "order": "desc",
+                    "per_page": MAX_GITHUB_REPOS_PER_TOPIC,
+                },
+                timeout=HTTP_TIMEOUT,
+            )
+            if resp.status_code in (403, 429):
+                logger.warning("GitHub search limit reached; skipping the remaining topics.")
+                break
+            resp.raise_for_status()
+            repos = resp.json().get("items") or []
+        except Exception as exc:
+            logger.warning("GitHub search failed [%s]: %s", topic, type(exc).__name__)
+            continue
+
+        stats.github_ok += 1
+        for repo in repos:
+            url = normalize_url(repo.get("html_url"))
+            name = clean_whitespace(repo.get("name") or "")
+            description = clean_whitespace(repo.get("description") or "")
+            if not url or not name or not description or url in found:
+                continue
+            stars = int(repo.get("stargazers_count") or 0)
+            license_id = str((repo.get("license") or {}).get("spdx_id") or "")
+            body = [
+                f"{name}: {truncate_text(description, 600)}",
+                f"Звёзды на GitHub: {stars}",
+                f"Темы: {', '.join(repo.get('topics') or [])}",
+                f"Лицензия: {license_id if license_id not in ('', 'NOASSERTION') else 'не указана'}",
+            ]
+            homepage = normalize_url(repo.get("homepage"))
+            if homepage:
+                body.append(f"Сайт: {homepage}")
+            item = ContentItem(
+                source_type="github",
+                source_name="GitHub",
+                title=f"{name}: {truncate_text(description, 120)}",
+                url=url,
+                published_at=str(repo.get("created_at") or "")[:10],
+                text="\n".join(body),
+                extra={"topic": topic, "stars": stars},
+            )
+            found[url] = (stars, item)
+
+    ranked = sorted(found.values(), key=lambda pair: pair[0], reverse=True)
+    return [item for _, item in ranked[:MAX_GITHUB_REPOS]]
+
+
 def extract_reddit_image(post: dict[str, Any]) -> str | None:
     direct_url = post.get("url_overridden_by_dest") or post.get("url")
     if direct_url and re.search(r"\.(jpe?g|png|webp)(\?|$)", direct_url, re.I):
@@ -1478,6 +1566,7 @@ def build_corpus_prompt(items: list[ContentItem]) -> tuple[str, set[str], set[st
             f"Type: {item.source_type}\n"
             f"Source: {item.source_name}\n"
             f"Date: {item.published_at}\n"
+            f"Already covered: {'YES' if item.extra.get('covered') else 'no'}\n"
             f"Title: {item.title}\n"
             f"URL: {item.url}\n"
             f"Image URL: {item.image_url or 'NONE'}\n"
@@ -1806,6 +1895,114 @@ def analyze_youtube_thumbnails(
     return result
 
 
+# ---------------------------------------------------------------------------
+# Memory of past issues
+# ---------------------------------------------------------------------------
+
+def _link_key(url: str) -> str:
+    """Make links comparable: one key for all forms of the same address."""
+    vid = _extract_youtube_video_id(url)
+    if vid:
+        return f"yt:{vid}"
+    parsed = urlparse(url.strip())
+    host = parsed.netloc.lower().removeprefix("www.")
+    query = "&".join(p for p in parsed.query.split("&") if p and not p.lower().startswith("utm_"))
+    return f"{host}{parsed.path.rstrip('/')}" + (f"?{query}" if query else "")
+
+
+def load_past_issues(limit: int = RECENT_ISSUES_LIMIT) -> tuple[str, set[str]]:
+    """Read our own issues from archive/. Returns (text of the latest ones, links from all of them).
+
+    A copy of the project comes with the author's issues. They are skipped: the new owner never got them
+    (the second line of data/owner.txt holds the day the copy started).
+    """
+    owner_lines = OWNER_PATH.read_text(encoding="utf-8").split() if OWNER_PATH.exists() else []
+    started = owner_lines[1] if len(owner_lines) > 1 else ""
+
+    issues: list[tuple[str, str, str]] = []
+    for path in ARCHIVE_DIR.glob("*.md"):
+        if path.name == ARCHIVE_INDEX_PATH.name:
+            continue
+        text = path.read_text(encoding="utf-8")
+        match = re.search(r"(\d{4}-\d{2}-\d{2}) \(UTC\)", text)
+        published = match.group(1) if match else ""
+        if started and published < started:
+            continue
+        issues.append((published, path.stem, text))
+    issues.sort()
+
+    links = {
+        _link_key(url)
+        for _, _, text in issues
+        for url in re.findall(r"(?<!!)\[[^\]]*\]\((https?://[^)\s]+)\)", text)
+    }
+    links_heading = "|".join(re.escape(name) for name in TEXTS["links"].values())
+    blocks: list[str] = []
+    for published, _, text in issues[-limit:]:
+        text = re.split(rf"\n### (?:{links_heading})\s*\n", text)[0]
+        text = re.sub(r"!\[[^\]]*\]\([^)]*\)", "", text)
+        text = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", text)
+        text = re.sub(r"(?m)^- \*\*[^*\n]+:\*\* .*$", "", text, count=4)
+        text = re.sub(r"\n{3,}", "\n\n", text).strip()
+        blocks.append(f"=== ПРОШЛЫЙ ВЫПУСК ОТ {published} ===\n{truncate_text(text, MAX_RECENT_ISSUE_CHARS)}")
+    return "\n\n".join(blocks), links
+
+
+def drop_published_links(items: list[ContentItem], published_links: set[str]) -> list[ContentItem]:
+    """Remove materials that a past issue already linked to (social media sizes always share one link)."""
+    fresh = [
+        item for item in items
+        if item.source_type == "social_sizes" or _link_key(item.url) not in published_links
+    ]
+    logger.info("Memory: %d of %d materials were already linked in past issues.", len(items) - len(fresh), len(items))
+    return fresh
+
+
+DOSSIER_SECTIONS = (
+    "main_news",
+    "graphic_design",
+    "social_and_ads",
+    "youtube_and_thumbnails",
+    "adobe_figma_canva",
+    "ai_tools",
+    "motion_and_video",
+    "blender_and_3d",
+    "free_finds",
+    "top_links",
+)
+
+
+def keep_only_fresh_topics(dossier: dict[str, Any], covered_urls: set[str]) -> None:
+    """Safety net after Pass 1: topics from past issues may stay only in `past_updates`."""
+    covered = {_link_key(url) for url in covered_urls}
+    if not covered:
+        dossier["past_updates"] = []
+        return
+
+    def is_repeat(entry: dict[str, Any]) -> bool:
+        urls = entry.get("urls") or [entry.get("url")]
+        keys = [_link_key(u) for u in urls if isinstance(u, str) and u.strip()]
+        return bool(keys) and all(key in covered for key in keys)
+
+    for section in DOSSIER_SECTIONS:
+        entries = dossier.get(section) or []
+        fresh = [entry for entry in entries if not is_repeat(entry)]
+        if len(fresh) < len(entries):
+            logger.info("Memory: removed %d repeated topic(s) from %s.", len(entries) - len(fresh), section)
+        dossier[section] = fresh
+
+    if is_repeat(dossier.get("interview_case") or {}):
+        dossier["interview_case"] = {}
+    dossier["verified_images"] = [
+        image for image in dossier.get("verified_images") or []
+        if _link_key(image.get("source_url") or "") not in covered
+    ]
+    dossier["past_updates"] = [
+        entry for entry in dossier.get("past_updates") or []
+        if is_repeat(entry) and str(entry.get("whats_new") or "").strip()
+    ][:3]
+
+
 def _item_bucket(item: ContentItem) -> str:
     if item.source_type == "google_news":
         query = item.extra.get("query")
@@ -1822,8 +2019,9 @@ def filter_relevant_items(
     items: list[ContentItem],
     min_score: int = RELEVANCE_MIN_SCORE,
     max_per_source: int = MAX_ITEMS_PER_SOURCE_AFTER_FILTER,
+    past_issues: str = "",
 ) -> tuple[list[ContentItem], dict[str, Any]]:
-    """Drop sponsored items immediately, score remaining 1-10 via Gemini, sort by score, and cap per source."""
+    """Drop sponsored items, score the rest 1-10 via Gemini, mark topics from past issues and cap per source."""
     sponsored_dropped: list[ContentItem] = []
     candidates: list[ContentItem] = []
 
@@ -1840,6 +2038,7 @@ def filter_relevant_items(
             "sponsored_dropped": len(sponsored_dropped),
             "low_score_dropped": 0,
             "capped_dropped": 0,
+            "covered": 0,
             "kept": 0,
             "dropped_by_source": Counter(_item_bucket(i) for i in sponsored_dropped),
             "capped_by_source": Counter(),
@@ -1863,17 +2062,26 @@ def filter_relevant_items(
                 type=types.Type.ARRAY,
                 items=types.Schema(
                     type=types.Type.OBJECT,
-                    required=["id", "score"],
+                    required=["id", "score", "covered"],
                     properties={
                         "id": types.Schema(type=types.Type.INTEGER),
                         "score": types.Schema(type=types.Type.INTEGER),
+                        "covered": types.Schema(type=types.Type.BOOLEAN),
                     },
                 ),
             ),
         },
     )
 
+    memory_block = f"""
+ЧТО УЖЕ БЫЛО В ПРОШЛЫХ ВЫПУСКАХ:
+{past_issues}
+
+КОНЕЦ ПРОШЛЫХ ВЫПУСКОВ.
+""" if past_issues else "\nПрошлых выпусков ещё нет, поэтому `covered` везде false.\n"
+
     scores_by_idx: dict[int, int] = {}
+    covered_idx: set[int] = set()
     for start in range(0, len(candidates), FILTER_BATCH_SIZE):
         batch = candidates[start : start + FILTER_BATCH_SIZE]
         lines: list[str] = []
@@ -1893,12 +2101,18 @@ def filter_relevant_items(
 
 ЗАДАЧА:
 Оцени КАЖДЫЙ материал ниже по шкале от 1 до 10 по практической пользе для этого читателя:
-- 9–10: прямое попадание (новые фичи Photoshop/Illustrator/InDesign/Figma/After Effects/Premiere/Canva/Blender, прорывные ИИ-инструменты для графики и видео, форматы и размеры соцсетей/рекламы, YouTube-превью и CTR, e-commerce графика, сильные кейсы для собеседования).
-- 6–8: полезный контекст, приёмы, тренды/антитренды дизайна, смежные советы для digital-дизайнера и креативов.
-- 1–5: нерелевантно (корпоративный ребрендинг ради ребрендинга, книжный/музейный дизайн, архитектура, чистые UX-исследования, общие бизнес/политические/крипто/ИИ-новости без связи с визуальным дизайном, реклама или вода).
+- 9–10: прямое попадание в работу графического дизайнера: графика для соцсетей, баннеры и реклама, логотипы и айдентика, типографика и шрифты, цвет, плакаты, упаковка, превью; новые функции Photoshop, Illustrator, InDesign, Figma, Canva, Affinity, After Effects, Premiere, Blender; форматы и размеры соцсетей; полезные бесплатные ресурсы и открытые проекты на GitHub (плагины, шрифты, иконки, мокапы, аддоны); конкурсы для дизайнеров; сильные кейсы для собеседования.
+- 6–8: полезный контекст, приёмы, разборы работ, тренды и антитренды, смежные советы.
+- 1–5: нерелевантно (чистые UX-исследования, архитектура, общие бизнес/политические/крипто-новости, ИИ-новости без практической пользы для дизайнера, проекты GitHub только для программистов, реклама или вода).
+Оценивай тему, а не громкость: разбор логотипа или бесплатный шрифт могут быть полезнее очередной новости про нейросеть.
 
-Верни строго валидный JSON со списком `ratings` для КАЖДОГО номера из списка ниже (`id` и целое число `score` от 1 до 10).
+ПОВТОРЫ (поле `covered`):
+- `covered` = true, если главное событие, инструмент или продукт материала уже описаны в прошлых выпусках ниже. Другой сайт, другой угол, обзор или мнение о той же новости — это тоже true.
+- `covered` = false, если темы не было, или вышла новая версия, или это другая, отдельная новость о том же инструменте (например, раньше писали об одной функции Photoshop, а материал о другой).
+- Оценку `score` ставь как обычно, не снижай её за повтор.
 
+Верни строго валидный JSON со списком `ratings` для КАЖДОГО номера из списка ниже (`id`, целое число `score` от 1 до 10 и `covered`).
+{memory_block}
 СПИСОК МАТЕРИАЛОВ:
 """ + "\n\n".join(lines)
 
@@ -1919,6 +2133,8 @@ def filter_relevant_items(
                 rid = int(entry.get("id"))
                 rscore = max(1, min(10, int(entry.get("score"))))
                 scores_by_idx[rid] = rscore
+                if entry.get("covered") and past_issues:
+                    covered_idx.add(rid)
             except (TypeError, ValueError):
                 continue
 
@@ -1928,6 +2144,7 @@ def filter_relevant_items(
     for idx, item in enumerate(candidates, start=1):
         score = scores_by_idx.get(idx, 0)
         item.extra["relevance_score"] = score
+        item.extra["covered"] = idx in covered_idx and item.source_type != "social_sizes"
         if score >= min_score:
             scored_kept.append(item)
         else:
@@ -1938,9 +2155,13 @@ def filter_relevant_items(
 
     kept: list[ContentItem] = []
     capped_dropped: list[ContentItem] = []
+    covered: list[ContentItem] = []
     per_source_counts: Counter[str] = Counter()
 
     for item in scored_kept:
+        if item.extra["covered"]:
+            covered.append(item)  # doesn't take the place of fresh topics
+            continue
         if item.source_type == "social_sizes":
             kept.append(item)
             continue
@@ -1950,6 +2171,11 @@ def filter_relevant_items(
             kept.append(item)
         else:
             capped_dropped.append(item)
+
+    # A few of them stay, marked, in case an old story has an important update.
+    fresh_count = len(kept)
+    kept.extend(covered[:MAX_COVERED_ITEMS])
+    logger.info("Memory: %d fresh materials, %d about topics from past issues.", fresh_count, len(covered))
 
     dropped_by_source = Counter(_item_bucket(i) for i in (sponsored_dropped + low_score_dropped))
     capped_by_source = Counter(_item_bucket(i) for i in capped_dropped)
@@ -1982,6 +2208,7 @@ def filter_relevant_items(
         "sponsored_dropped": len(sponsored_dropped),
         "low_score_dropped": len(low_score_dropped),
         "capped_dropped": len(capped_dropped),
+        "covered": len(covered),
         "kept": len(kept),
         "dropped_by_source": dropped_by_source,
         "capped_by_source": capped_by_source,
@@ -1998,6 +2225,7 @@ def run_pass1_dossier(
     valid_image_urls: set[str],
     week_label: str,
     days_back: int,
+    past_issues: str = "",
 ) -> dict[str, Any]:
     logger.info("Running Gemini Pass 1 (research dossier synthesis) with model %s...", model)
 
@@ -2007,37 +2235,60 @@ def run_pass1_dossier(
 {PROJECT_GOAL}
 Профиль нужен только для отбора и подачи. Выпуск публичный: не пересказывай профиль и не упоминай город, опыт, уровень языков или личные планы читателя.
 
-Ниже собранный и отфильтрованный массив материалов за последние {days_back} дней (неделя {week_label}) из RSS-медиа, Google News, YouTube-каналов, YouTube Search, CropDen (размеры соцсетей) и Product Hunt.
+Ниже собранный и отфильтрованный массив материалов за последние {days_back} дней (неделя {week_label}) из RSS-медиа, Google News, YouTube-каналов, YouTube Search, CropDen (размеры соцсетей), Product Hunt и GitHub.
 
 ЗАДАЧА (ПРОХОД 1 — ДОСЬЕ):
 Проанализируй ВЕСЬ массив и верни строго валидный JSON по заданной схеме:
-1. `main_news` — 3–5 самых важных новостей недели для начинающего графического дизайнера (заголовок, суть, почему важно для работы и бизнес-целей, подтверждающие URL строго из массива).
-2. `youtube_and_thumbnails` — новости YouTube / YouTube Studio, приёмы по превью и CTR из статей и видео (тема, суть, практическое применение, URL).
-3. `social_and_ads` — форматы соцсетей (Instagram, TikTok, YouTube Shorts, Meta Ads), новые фичи платформ, рекламные креативы, e-commerce графика, а также изменения размеров/безопасных зон из CropDen (тема, суть, практическое применение, URL).
-4. `ai_tools` — ИИ-инструменты для дизайнера (Midjourney, Adobe Firefly, Nano Banana, генераторы изображений/видео, ИИ-функции в редакторах): инструмент, что вышло, что умеет, бесплатно ли / модель доступа (только если это есть в данных, иначе «в источнике не уточняется»), стоит ли пробовать джуниору, URL.
-5. `adobe_figma_canva` — обновления Photoshop, Illustrator, InDesign, Figma, Canva: инструмент, что обновилось, как конкретно ускоряет работу дизайнера, URL.
-6. `motion_and_video` — After Effects, Premiere, анимация для соцсетей и рекламных креативов (тема, суть, практическое применение, URL).
-7. `blender_and_3d` — релизы Blender, приёмы, использование 3D в превью, обложках и баннерах (тема, суть, практическое применение, URL).
-8. `interview_case` — 1 сильный кейс или профессиональный спор недели для собеседования (название, суть, аргументы «за», аргументы «против», как коротко и уверенно сформулировать своё мнение джуниору, URL). Если сильного кейса/спора в данных нет — оставь поля пустыми строками.
-9. `weekly_exercises` — 2–3 практических упражнения на основе реальных тем этой недели, результат которых можно положить в портфолио junior graphic designer (название, конкретное задание, инструменты, что получится для портфолио).
-10. `top_links` — 6–10 лучших ссылок строго из поля `URL:` исходных данных (title, url, why_important).
-11. `verified_images` — до 6 проверенных Image URL СТРОГО из поля `Image URL:` исходных данных (не придумывай и не меняй ни одного символа в URL; выбирай самые показательные для иллюстрации материалов).
+1. `main_news` — 3–4 самые важные новости недели для графического дизайнера (заголовок, суть, почему важно для работы, подтверждающие URL строго из массива). Новости должны быть на РАЗНЫЕ темы: не больше одной про ИИ и не больше одной про YouTube и превью.
+2. `graphic_design` — графический дизайн в целом: логотипы и айдентика, типографика и новые шрифты, цвет, плакаты, упаковка, иллюстрация, тренды, сильные работы недели и чему на них научиться (тема, суть, практическое применение, URL). Это главный раздел выпуска, старайся найти 3–5 тем.
+3. `social_and_ads` — графика для соцсетей, баннеры, рекламные креативы, e-commerce, новые функции и форматы Instagram, TikTok, Pinterest, LinkedIn, Meta Ads, а также изменения размеров и безопасных зон из CropDen (тема, суть, практическое применение, URL).
+4. `youtube_and_thumbnails` — новости YouTube и приёмы по превью (тема, суть, практическое применение, URL). Не больше 2 тем.
+5. `adobe_figma_canva` — обновления Photoshop, Illustrator, InDesign, Figma, Canva, Affinity: инструмент, что обновилось, как конкретно ускоряет работу дизайнера, URL.
+6. `ai_tools` — ИИ-инструменты для дизайнера: инструмент, что вышло, что умеет, бесплатно ли / модель доступа (только если это есть в данных, иначе «в источнике не уточняется»), стоит ли пробовать, URL. Не больше 3 самых полезных.
+7. `motion_and_video` — After Effects, Premiere, анимация для соцсетей и рекламных креативов (тема, суть, практическое применение, URL).
+8. `blender_and_3d` — релизы Blender, приёмы, 3D в баннерах, плакатах и обложках (тема, суть, практическое применение, URL).
+9. `free_finds` — до 5 находок недели: бесплатные шрифты, мокапы, текстуры, иконки, плагины, открытые проекты с GitHub, конкурсы для дизайнеров (название, что это, чем полезно, условия — цена, лицензия или срок, только если они есть в данных, URL).
+10. `past_updates` — до 3 тем, которые уже были в прошлых выпусках, но на этой неделе в них появилось что-то ВАЖНОЕ и новое (тема, что именно изменилось — одним предложением, URL). Если это просто ещё одна статья о том же, не включай. Чаще всего здесь пустой массив.
+11. `interview_case` — 1 сильный кейс или профессиональный спор недели для собеседования (название, суть, аргументы «за», аргументы «против», как коротко и уверенно сформулировать своё мнение, URL). Тема должна отличаться от тем для собеседования в прошлых выпусках; если там уже обсуждали ИИ, выбери другую область. Если сильного кейса нет — оставь поля пустыми строками.
+12. `weekly_exercises` — 2–3 практических упражнения на основе тем этой недели, результат которых можно положить в портфолио (название, конкретное задание, инструменты, что получится). Не повторяй упражнения из прошлых выпусков и бери разные форматы, а не только превью.
+13. `top_links` — 6–10 лучших ссылок строго из поля `URL:` исходных данных (title, url, why_important).
+14. `verified_images` — до 6 проверенных Image URL СТРОГО из поля `Image URL:` исходных данных (не придумывай и не меняй ни одного символа в URL; выбирай самые показательные).
+
+ПОВТОРЫ:
+- Материалы с пометкой `Already covered: YES` используй ТОЛЬКО для `past_updates`. В остальные разделы их не включай.
+- Сверься с прошлыми выпусками ниже и сам: если тема там уже была, не рассказывай её заново, даже если пометки нет.
 
 КРИТИЧЕСКИЕ ПРАВИЛА:
 - Никаких выдуманных ссылок, фактов, цен или Image URL — используй ТОЛЬКО то, что есть в исходном массиве.
 - Если для какого-то раздела (например, `motion_and_video` или `blender_and_3d`) в исходных материалах нет реальных новостей или приёмов — верни пустой массив `[]`, ничего не выдумывай!
-- Пиши на русском языке, конкретно, с привязкой к задачам junior graphic designer и бизнес-целям (CTR, конверсия, читаемость, скорость работы).
+- Пиши на русском языке, конкретно, с привязкой к задачам графического дизайнера (читаемость, композиция, конверсия, скорость работы).
 - Различай новости/факты и авторские колонки/мнения. Мнение одного автора подавай как мнение с указанием издания ('по мнению колумниста Creative Bloq…'), а не как тренд индустрии. Трендом называй только то, что подтверждают минимум 2 разных источника.
 - Каждый конкретный факт (название и версия модели, новая функция, цифра, решение компании, утверждение о рынке) должен иметь ссылку на источник из досье прямо в тексте. Если источника нет — не пиши этот факт. Не делай общих утверждений о рынке без источника.
+
+ПРОШЛЫЕ ВЫПУСКИ (только чтобы не повторяться, фактов отсюда не бери):
+{past_issues or "Их ещё не было."}
 
 ИСХОДНЫЙ МАССИВ ДАННЫХ:
 {corpus_text}
 """
 
+    def entries(*fields: str) -> types.Schema:
+        return types.Schema(
+            type=types.Type.ARRAY,
+            items=types.Schema(
+                type=types.Type.OBJECT,
+                required=list(fields),
+                properties={name: types.Schema(type=types.Type.STRING) for name in fields},
+            ),
+        )
+
     dossier_schema = types.Schema(
         type=types.Type.OBJECT,
         required=[
             "main_news",
+            "graphic_design",
+            "free_finds",
+            "past_updates",
             "youtube_and_thumbnails",
             "social_and_ads",
             "ai_tools",
@@ -2063,6 +2314,9 @@ def run_pass1_dossier(
                     },
                 ),
             ),
+            "graphic_design": entries("topic", "summary", "application", "url"),
+            "free_finds": entries("name", "what", "useful_for", "terms", "url"),
+            "past_updates": entries("topic", "whats_new", "url"),
             "youtube_and_thumbnails": types.Schema(
                 type=types.Type.ARRAY,
                 items=types.Schema(
@@ -2485,30 +2739,34 @@ def run_pass2_article(
 ТРЕБОВАНИЯ К ФОРМАТУ И ОБЪЁМУ:
 Верни строго валидный JSON с тремя полями:
 1. `title` — короткий сильный заголовок выпуска (до 85 символов, без кавычек-ёлочек по краям и без лишних эмодзи).
-2. `telegram_teaser` — концентрированный тизер для Telegram (СТРОГО до 850–900 символов!): 3–4 главных инсайта недели в формате коротких буллитов с пользой, чтобы захотелось сразу открыть полную статью. Без HTML-тегов и без ссылок (ссылку добавит скрипт).
-3. `article_markdown` — полная глубокая статья на русском языке объёмом **10 000–16 000 знаков** (если материалов на этой неделе немного — пиши плотнее и короче, без воды ради объёма).
+2. `telegram_teaser` — концентрированный тизер для Telegram (СТРОГО до 850–900 символов!): 3–4 инсайта недели на РАЗНЫЕ темы (не больше одного про ИИ и одного про превью) в формате коротких буллитов с пользой, чтобы захотелось сразу открыть полную статью. Темы из `past_updates` сюда не бери. Без HTML-тегов и без ссылок (ссылку добавит скрипт).
+3. `article_markdown` — полная глубокая статья на русском языке объёмом **10 000–16 000 знаков** (если свежих материалов на этой неделе немного — пиши короче, 5 000–8 000 знаков тоже нормально; не добирай объём повторами и водой).
 
 СТРУКТУРА СТАТЬИ `article_markdown` (используй заголовки `###` и при необходимости подзаголовки `####`):
-1. `### Главное за неделю` — 3–5 самых важных новостей недели для начинающего графического дизайнера и почему они влияют на работу и бизнес-цели.
-2. `### Превью и YouTube` — **начинай раздел с общих закономерностей по всем проанализированным превью** из `thumbnail_analysis.overall_patterns` и `thumbnail_analysis.patterns_summary` (у скольких из N есть лицо, среднее число слов в тексте, частые цвета и шрифты, типичная композиция — обязательно с количеством из N). Только после общих закономерностей разбери **2–3 конкретных примера** из `thumbnail_analysis.thumbnails` (вставь их картинки на отдельных строках в формате `![Короткая осмысленная подпись](THUMBNAIL_URL)`) и добавь новости YouTube/YouTube Studio из `youtube_and_thumbnails`.
-3. `### Соцсети и реклама` — форматы, фичи Instagram, TikTok, YouTube Shorts, Meta Ads, рекламные креативы, e-commerce графика; если есть изменения размеров или безопасных зон из `collect_social_sizes` (CropDen) — обязательно разбери их отдельно.
-4. `### ИИ для дизайнера` — что вышло, что умеет, бесплатно ли / условия доступа (только если указано в досье, иначе честно скажи, что условия не уточняются), стоит ли пробовать джуниору.
-5. `### Adobe, Figma, Canva` — что обновилось в Photoshop, Illustrator, InDesign, Figma, Canva и как это ускоряет повседневную работу.
-6. `### Motion и видео` — After Effects, Premiere, анимация для соцсетей и рекламных креативов.
-7. `### 3D и Blender` — релизы Blender, приёмы, 3D в превью и баннерах.
-8. `### Для собеседования` — один кейс или спор недели: суть, аргументы «за» и «против», и как коротко, уверенно высказать своё мнение на интервью на позицию junior graphic designer.
-9. `### Попробуй на этой неделе` — 2–3 конкретных упражнения по темам недели, результат которых можно положить в портфолио.
+1. `### Главное за неделю` — 3–4 самые важные новости на разные темы и почему они влияют на работу дизайнера. Если `main_news` пуст, выбери сильнейшие темы из других разделов. Темы из `past_updates` сюда не бери.
+2. `### Графический дизайн` — логотипы и айдентика, типографика и шрифты, цвет, плакаты, упаковка, тренды: что сделали, почему это работает и какой приём можно взять себе. Самый подробный раздел.
+3. `### Соцсети и реклама` — графика для соцсетей, баннеры, рекламные креативы, форматы и новые функции платформ; если есть изменения размеров или безопасных зон из CropDen — обязательно разбери их отдельно.
+4. `### Превью и YouTube` — коротко: 3–4 общие закономерности по превью недели из `thumbnail_analysis.overall_patterns` и `thumbnail_analysis.patterns_summary` (обязательно с количеством из N), затем **1–2 конкретных примера** из `thumbnail_analysis.thumbnails` (вставь их картинки на отдельных строках в формате `![Короткая осмысленная подпись](THUMBNAIL_URL)`) и новости из `youtube_and_thumbnails`.
+5. `### Adobe, Figma, Canva` — что обновилось в Photoshop, Illustrator, InDesign, Figma, Canva, Affinity и как это ускоряет повседневную работу.
+6. `### ИИ для дизайнера` — что вышло, что умеет, бесплатно ли / условия доступа (только если указано в досье, иначе честно скажи, что условия не уточняются), стоит ли пробовать.
+7. `### Motion и видео` — After Effects, Premiere, анимация для соцсетей и рекламных креативов.
+8. `### 3D и Blender` — релизы Blender, приёмы, 3D в баннерах и плакатах.
+9. `### Бесплатное и полезное` — список находок из `free_finds`: шрифты, мокапы, плагины, проекты с GitHub, конкурсы. По одной-две строки на находку: что это, зачем нужно, условия, ссылка. Если лицензия не указана, скажи проверить её перед коммерческой работой.
+10. `### Что нового в прошлых темах` — темы из `past_updates`, по ОДНОЙ строке на каждую: только что изменилось, без пересказа старого. Если `past_updates` пуст — раздела нет.
+11. `### Для собеседования` — один кейс или спор недели: суть, аргументы «за» и «против», и как коротко, уверенно высказать своё мнение на интервью. Если `interview_case` пуст — раздела нет.
+12. `### Попробуй на этой неделе` — 2–3 конкретных упражнения по темам недели, результат которых можно положить в портфолио.
+Одну тему раскрывай только в одном разделе. Если она есть в «Главное за неделю», дальше не пересказывай её, а добавь только новые детали.
 
 КРИТИЧЕСКИЕ ПРАВИЛА:
 - **Не пиши раздел `### Ссылки`** — скрипт автоматически соберёт его в конце статьи из всех ссылок, которые ты вставишь в текст.
 - **Нет материала для раздела — пропусти раздел, не выдумывай.** Не создавай пустые разделы и не натягивай сторонние темы ради галочки.
-- Объясняй механику и практическую пользу: зачем это нужно бизнесу/клиенту и как конкретно применить в превью, обложках, баннерах, e-commerce или портфолио.
+- Объясняй механику и практическую пользу: зачем это нужно бизнесу/клиенту и как конкретно применить в постах, баннерах, логотипах, плакатах, обложках или портфолио.
 - Обязательно используй:
   - Заголовки `###` и `####` (не используй `#` или `##`, чтобы идеально рендерилось в Telegraph Instant View).
   - Редакционные цитаты и ключевые выводы в формате `> вывод`.
   - Живые ссылки `[текст](https://...)` строго из досье.
   - Ссылки на YouTube в статье всегда оформляй с названием видео в тексте ссылки (например, `в ролике [Название видео](https://www.youtube.com/watch?v=...)`), никогда не вставляй голый URL YouTube или пустые подписи вроде `[видео]` / `[ссылка]`.
-  - Картинки из `thumbnail_analysis.thumbnails[].thumbnail_url` (2–3 в разделе «Превью и YouTube») и `verified_images` на отдельных строках в формате `![Короткая осмысленная подпись](IMAGE_URL)`. НЕ выдумывай другие Image URL!
+  - Картинки из `thumbnail_analysis.thumbnails[].thumbnail_url` (1–2 в разделе «Превью и YouTube») и `verified_images` на отдельных строках в формате `![Короткая осмысленная подпись](IMAGE_URL)`. НЕ выдумывай другие Image URL!
   - Списки (`- `), жирные акценты (`**...**`), разделители (`---`).
 - Тон: умный, ясный, практический, без воды, канцелярита и ИИ-клише («в современном быстро меняющемся мире» и т.п.).
 - Пиши простым разговорным языком, как опытный коллега. Запрещены слова: тектонический, эпоха, революция, похоронил, бунт, отрезвление, нанёс удар.
@@ -3083,11 +3341,14 @@ def print_dry_run_report(
         k_ph = kept_by_type.get("product_hunt", 0)
         lines.append(f"  - Product Hunt (graphics/video/3D): collected={c_ph}, kept={k_ph}")
 
+    lines.append("\n[GitHub]")
+    lines.append(f"  - New projects for designers: collected={collected_by_type.get('github', 0)}, kept={kept_by_type.get('github', 0)}")
+
     lines.append("\n[Totals by Source Type]")
-    for stype in ("rss", "google_news", "youtube", "youtube_search", "social_sizes", "product_hunt", "reddit"):
+    for stype in ("rss", "google_news", "youtube", "youtube_search", "social_sizes", "product_hunt", "github", "reddit"):
         c = collected_by_type.get(stype, 0)
         k = kept_by_type.get(stype, 0)
-        if c > 0 or stype in ("rss", "google_news", "youtube", "youtube_search", "social_sizes", "product_hunt"):
+        if c > 0 or stype in ("rss", "google_news", "youtube", "youtube_search", "social_sizes", "product_hunt", "github"):
             lines.append(f"  - {stype}: collected={c}, kept={k}")
 
     lines.append("\n[Overall]")
@@ -3096,6 +3357,7 @@ def print_dry_run_report(
     lines.append(f"  Dropped sponsored:  {filter_report['sponsored_dropped']}")
     lines.append(f"  Dropped score < {RELEVANCE_MIN_SCORE}:  {filter_report['low_score_dropped']}")
     lines.append(f"  Trimmed (> {MAX_ITEMS_PER_SOURCE_AFTER_FILTER}/src):  {filter_report.get('capped_dropped', 0)}")
+    lines.append(f"  Topics from past issues: {filter_report.get('covered', 0)}")
     lines.append(f"  Kept (final):       {filter_report['kept']}")
     lines.append("=" * 72 + "\n")
 
@@ -3135,20 +3397,23 @@ def record_last_run(published_at: datetime | None = None) -> None:
 
 
 def forget_previous_owner(repository: str) -> bool:
-    """Forget the last-run time if the project was copied to another repository (see data/owner.txt).
+    """Forget the last run and the past issues if the project was copied to another repository (see data/owner.txt).
 
     Without this, a fresh copy could skip its first issue because the original published one recently.
     """
     repo = (repository or "").strip()
     if not repo:
         return False
-    previous = OWNER_PATH.read_text(encoding="utf-8").strip() if OWNER_PATH.exists() else ""
+    lines = OWNER_PATH.read_text(encoding="utf-8").split() if OWNER_PATH.exists() else []
+    previous = lines[0] if lines else ""
     if previous.lower() == repo.lower():
         return False
     if previous:
         LAST_RUN_PATH.unlink(missing_ok=True)
     DATA_DIR.mkdir(parents=True, exist_ok=True)
-    OWNER_PATH.write_text(repo + "\n", encoding="utf-8")
+    # The date tells load_past_issues() to ignore the issues of the previous owner.
+    started = f"{datetime.now(timezone.utc):%Y-%m-%d}\n" if previous else ""
+    OWNER_PATH.write_text(f"{repo}\n{started}", encoding="utf-8")
     return bool(previous)
 
 
@@ -3168,7 +3433,7 @@ def main(argv: list[str] | None = None) -> None:
     PROJECT_GOAL = build_project_goal(settings)
 
     if forget_previous_owner(os.getenv("GITHUB_REPOSITORY", "")):
-        logger.info("This is a fresh copy of the project: ignoring the previous owner's last run.")
+        logger.info("This is a fresh copy of the project: ignoring the previous owner's last run and issues.")
 
     now_utc = datetime.now(timezone.utc)
     force_run = os.getenv("FORCE_RUN", "").strip() == "1"
@@ -3227,6 +3492,7 @@ def main(argv: list[str] | None = None) -> None:
     items.extend(collect_youtube_search(sources.get("youtube_search", []), cutoff_dt, youtube_api_key, stats))
     items.extend(collect_social_sizes(stats, save_snapshot=not args.dry_run))
     items.extend(collect_product_hunt(cutoff_dt, producthunt_token, stats))
+    items.extend(collect_github(sources.get("github_topics", []), now_utc, os.getenv("GITHUB_TOKEN", "").strip(), stats))
     items.extend(collect_reddit(sources.get("reddit", []), cutoff_dt, stats))
 
     stats.items_count = len(items)
@@ -3242,6 +3508,9 @@ def main(argv: list[str] | None = None) -> None:
         logger.error("No items were collected from any source. Aborting.")
         sys.exit(1)
 
+    past_issues, published_links = load_past_issues()
+    items = drop_published_links(items, published_links)
+
     client = genai.Client(api_key=gemini_api_key)
 
     # Relevance Filter (drop sponsored + keep Gemini score >= 6)
@@ -3250,6 +3519,7 @@ def main(argv: list[str] | None = None) -> None:
         model=gemini_model,
         items=items,
         min_score=RELEVANCE_MIN_SCORE,
+        past_issues=past_issues,
     )
 
     if args.dry_run:
@@ -3280,7 +3550,9 @@ def main(argv: list[str] | None = None) -> None:
         valid_image_urls=valid_image_urls,
         week_label=week_label,
         days_back=days_back,
+        past_issues=past_issues,
     )
+    keep_only_fresh_topics(dossier, {item.url for item in filtered_items if item.extra.get("covered")})
 
     # Multimodal Thumbnail Analysis (top 15-20 YouTube videos)
     thumbnail_analysis = analyze_youtube_thumbnails(

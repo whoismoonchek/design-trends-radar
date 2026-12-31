@@ -2,9 +2,9 @@
 
 English | [Русский](README.ru.md)
 
-**design-trends-radar reads the design news for you and sends one clear digest to your Telegram every Sunday.** It goes through design media, Google News and YouTube, keeps what's useful for your work and explains how to use it.
+**design-trends-radar reads the design news for you and sends one clear digest to your Telegram every Sunday.** It goes through design media, Google News, YouTube and GitHub, keeps what's useful for your work and explains how to use it.
 
-It's made for graphic designers who are starting out: thumbnails, social media, ads, Adobe, Figma, Canva, AI tools and Blender.
+It's made for graphic designers who are starting out: logos and identity, type, posters, social media, banners, thumbnails, Adobe, Figma, Canva, Blender and AI tools.
 
 <img src="docs/images/example-en.png" width="420" alt="Example message: issue title, three short highlights and a link to the full issue">
 
@@ -13,12 +13,16 @@ See real issues in the [archive](archive/README.md). The author's are in Russian
 ## What it does
 
 - **This week's highlights:** what changed and why it matters for your work.
-- **Thumbnails and YouTube:** the bot looks at popular thumbnails and counts what they have in common.
+- **Graphic design:** logos, identity, type, color, posters and packaging, and what to learn from them.
+- **Social media and thumbnails:** new formats, banners and what popular thumbnails have in common.
 - **Tools:** updates of Adobe, Figma, Canva, Blender and AI services.
+- **Free and useful:** fonts, mockups, plugins, GitHub projects and contests.
 - **For your next interview:** one topic of the week with arguments for and against.
 - **Try this week:** two or three exercises for your portfolio.
 
-The bot is told to link every fact to its source and to skip a section when there's no news for it.
+The bot remembers its past issues. A story that was already there doesn't come back, and if something important changed, you get one line about it.
+
+It's told to link every fact to its source and to skip a section when there's no news for it, so a quiet week means a shorter issue.
 
 ## How to start
 
@@ -82,7 +86,7 @@ The bot works without these keys, but the issues are richer with them. Add them 
 | settings from step 6: `language` | Language of the digest: `en`, `pl`, `uk` or `ru` |
 | settings from step 6: `reader` | Who you are and what you do. The bot picks news for this person |
 | settings from step 6: `not_interested` | Topics to skip |
-| `sources.json` | Websites (`rss`), YouTube channels (`youtube`) and search phrases (`news_queries`, `youtube_search`) |
+| `sources.json` | Websites (`rss`), YouTube channels (`youtube`), search phrases (`news_queries`, `youtube_search`) and GitHub topics (`github_topics`) |
 
 ## Privacy
 
@@ -110,7 +114,7 @@ Describe yourself in more detail in `reader` and add your favorite sites and cha
 
 **Can I delete the old issues in `archive/`?**
 
-Yes. They are the author's and serve as examples.
+Yes. They are the author's and serve as examples. Keep your own: the bot uses them to avoid repeating itself.
 
 Curious what happens inside? Read [How it works](docs/HOW_IT_WORKS.md).
 

@@ -14,12 +14,15 @@ LANGUAGES: dict[str, str] = {"en": "English", "ru": "Russian", "uk": "Ukrainian"
 # Разделы выпуска: русское название стоит в инструкциях для Gemini, остальные подставляются вместо него.
 SECTIONS: list[dict[str, str]] = [
     {"ru": "Главное за неделю", "en": "This week's highlights", "uk": "Головне за тиждень", "pl": "Najważniejsze w tym tygodniu"},
+    {"ru": "Графический дизайн", "en": "Graphic design", "uk": "Графічний дизайн", "pl": "Projektowanie graficzne"},
     {"ru": "Превью и YouTube", "en": "Thumbnails and YouTube", "uk": "Прев'ю та YouTube", "pl": "Miniatury i YouTube"},
     {"ru": "Соцсети и реклама", "en": "Social media and ads", "uk": "Соцмережі та реклама", "pl": "Social media i reklama"},
     {"ru": "ИИ для дизайнера", "en": "AI for designers", "uk": "ШІ для дизайнера", "pl": "AI dla projektanta"},
     {"ru": "Adobe, Figma, Canva", "en": "Adobe, Figma, Canva", "uk": "Adobe, Figma, Canva", "pl": "Adobe, Figma, Canva"},
     {"ru": "Motion и видео", "en": "Motion and video", "uk": "Motion і відео", "pl": "Motion i wideo"},
     {"ru": "3D и Blender", "en": "3D and Blender", "uk": "3D і Blender", "pl": "3D i Blender"},
+    {"ru": "Бесплатное и полезное", "en": "Free and useful", "uk": "Безкоштовне та корисне", "pl": "Darmowe i przydatne"},
+    {"ru": "Что нового в прошлых темах", "en": "Updates on past stories", "uk": "Що нового в минулих темах", "pl": "Co nowego w poprzednich tematach"},
     {"ru": "Для собеседования", "en": "For your next interview", "uk": "Для співбесіди", "pl": "Na rozmowę o pracę"},
     {"ru": "Попробуй на этой неделе", "en": "Try this week", "uk": "Спробуй цього тижня", "pl": "Wypróbuj w tym tygodniu"},
     {"ru": "Ссылки", "en": "Links", "uk": "Посилання", "pl": "Linki"},

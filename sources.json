@@ -35,14 +35,35 @@
     {
       "name": "Blender.org News",
       "url": "https://www.blender.org/feed/"
+    },
+    {
+      "name": "Creative Boom",
+      "url": "https://www.creativeboom.com/feed/"
+    },
+    {
+      "name": "Abduzeedo",
+      "url": "https://abduzeedo.com/rss.xml"
+    },
+    {
+      "name": "DIELINE",
+      "url": "https://thedieline.com/feed/"
+    },
+    {
+      "name": "BP&O",
+      "url": "https://bpando.org/feed/"
+    },
+    {
+      "name": "PRINT Magazine",
+      "url": "https://www.printmag.com/feed/"
+    },
+    {
+      "name": "Design Week",
+      "url": "https://www.designweek.co.uk/feed/"
     }
   ],
   "youtube": [
     {
       "handle": "@JayAlto"
-    },
-    {
-      "handle": "@1of10"
     },
     {
       "handle": "@paddygalloway8780"
@@ -52,9 +73,6 @@
     },
     {
       "handle": "@YouTubeInsider"
-    },
-    {
-      "handle": "@vidIQ"
     },
     {
       "handle": "@SatoriGraphics"
@@ -67,32 +85,55 @@
     },
     {
       "handle": "@TheDucky3D"
+    },
+    {
+      "handle": "@ForeverDansky"
     }
   ],
   "news_queries": [
-    "YouTube thumbnail",
-    "YouTube Studio new feature",
+    "graphic design trends 2027",
+    "logo redesign",
+    "brand identity design",
+    "new typeface release",
+    "free fonts for designers",
+    "poster design",
+    "packaging design",
+    "Pantone color",
+    "graphic design contest",
     "Instagram new feature",
     "TikTok new feature",
+    "Pinterest new feature",
     "Meta ads creative",
+    "YouTube thumbnail",
+    "YouTube Studio new feature",
     "Photoshop new feature",
     "Illustrator new feature",
+    "InDesign update",
+    "Figma new feature",
+    "Canva new feature",
+    "Affinity design app",
     "After Effects update",
-    "Canva AI",
-    "Adobe Firefly",
-    "Midjourney",
-    "Nano Banana",
-    "AI image generator new model",
-    "Figma AI",
     "Blender release",
-    "graphic design trends 2027",
-    "Pantone color of the year"
+    "Adobe Firefly",
+    "AI image generator new model"
   ],
   "youtube_search": [
-    "thumbnail design",
+    "graphic design tutorial",
+    "logo design process",
+    "illustrator tutorial",
     "photoshop new features",
-    "after effects social media animation",
-    "blender motion graphics",
-    "AI image generation for designers"
+    "social media post design",
+    "thumbnail design",
+    "blender motion graphics"
+  ],
+  "github_topics": [
+    "figma-plugin",
+    "blender-addon",
+    "photoshop",
+    "adobe-illustrator",
+    "after-effects",
+    "fonts",
+    "icons",
+    "design-tools"
   ]
 }
