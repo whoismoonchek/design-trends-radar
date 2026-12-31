@@ -99,6 +99,7 @@ HTTP_TIMEOUT = 20
 ARTICLE_TIMEOUT = 15
 TELEGRAPH_TIMEOUT = 30
 TELEGRAPH_RETRY_DELAYS = (10, 30, 60)
+TELEGRAM_RETRY_DELAYS = (10, 30, 60, 120)
 MAX_RSS_ITEMS_PER_FEED = 8
 MAX_GNEWS_ITEMS_PER_QUERY = 5
 MAX_YT_VIDEOS_PER_CHANNEL = 5
@@ -3146,22 +3147,23 @@ def send_telegram_digest(
 
     api_url = f"https://api.telegram.org/bot{bot_token}/sendMessage"
     # The address contains the bot token, so errors never include it: Actions logs are public.
-    try:
-        resp = requests.post(
-            api_url,
-            json={
-                "chat_id": chat_id,
-                "text": message,
-                "parse_mode": "HTML",
-                "disable_web_page_preview": False,
-            },
-            timeout=HTTP_TIMEOUT,
-        )
-    except requests.RequestException as exc:
-        raise RuntimeError(f"Telegram request failed ({type(exc).__name__})") from None
-    if resp.status_code != 200:
-        raise RuntimeError(f"Telegram sendMessage failed with HTTP {resp.status_code}")
-    logger.info("Sent Telegram digest.")
+    payload = {"chat_id": chat_id, "text": message, "parse_mode": "HTML", "disable_web_page_preview": False}
+    for delay in (*TELEGRAM_RETRY_DELAYS, None):
+        try:
+            status = requests.post(api_url, json=payload, timeout=HTTP_TIMEOUT).status_code
+            problem = f"Telegram sendMessage failed with HTTP {status}"
+        except requests.RequestException as exc:
+            status = 0
+            problem = f"Telegram request failed ({type(exc).__name__})"
+        if status == 200:
+            logger.info("Sent Telegram digest.")
+            return
+        # A temporary failure must not cost a whole issue. A wrong chat or token won't fix itself.
+        temporary = status in (0, 429) or status >= 500
+        if not temporary or delay is None:
+            raise RuntimeError(problem)
+        logger.warning("%s; trying again in %d s.", problem, delay)
+        time.sleep(delay)
 
 
 # ---------------------------------------------------------------------------

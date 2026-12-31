@@ -78,11 +78,25 @@ class OfflineTests(unittest.TestCase):
 
     def test_telegram_errors_never_show_the_token(self) -> None:
         for outcome in ({"return_value": mock.Mock(status_code=400)}, {"side_effect": digest.requests.ConnectionError("bot123:SECRET")}):
-            with mock.patch.object(digest.requests, "post", **outcome):
+            with mock.patch.object(digest.requests, "post", **outcome), mock.patch.object(digest.time, "sleep"):
                 with self.assertRaises(RuntimeError) as ctx:
                     digest.send_telegram_digest("123:SECRET", "1", "W", "T", "T", digest.CollectionStats(), "https://x.y")
             self.assertNotIn("SECRET", str(ctx.exception))
             self.assertTrue(ctx.exception.__cause__ is None)
+
+    def test_telegram_is_asked_again_after_a_temporary_failure(self) -> None:
+        def send(*answers: object) -> int:
+            with mock.patch.object(digest.requests, "post", side_effect=answers) as post, mock.patch.object(digest.time, "sleep"):
+                digest.send_telegram_digest("t", "1", "W", "T", "T", digest.CollectionStats(), "https://x.y")
+            return post.call_count
+
+        ok, busy, wrong_chat = (mock.Mock(status_code=code) for code in (200, 502, 400))
+        self.assertEqual(send(ok), 1)
+        self.assertEqual(send(digest.requests.ConnectionError("x"), busy, ok), 3)
+        with self.assertRaisesRegex(RuntimeError, "HTTP 400"):
+            send(wrong_chat, ok)
+        with self.assertRaisesRegex(RuntimeError, "HTTP 502"):
+            send(*[busy] * 5, ok)
 
     def test_copy_forgets_previous_owner(self) -> None:
         digest.DATA_DIR.mkdir()
